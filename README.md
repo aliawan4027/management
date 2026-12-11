@@ -1,26 +1,38 @@
 # Preciseway Engineering — Team Manager
 
-A browser-based team manager built with React and Vite for Preciseway Engineering. It tracks team members, day-by-day attendance, outstanding dues, company bills/expenses, laptop check-in/out, and the wider IT equipment inventory.
+A React and Vite workspace for members, monthly attendance, dues, expenses, IT equipment, laptop check-in/out, and team demand requests. Records sync across signed-in browsers through Cloud Firestore.
 
 ## Run locally
 
 1. Install Node.js 18 or newer.
-2. Copy `.env.example` to `.env.local` and set the sign-in values.
-3. In this folder, run `npm install`.
-4. Run `npm run dev` and open the local address Vite prints.
+2. Copy `.env.example` to `.env.local` if you need to change the displayed username.
+3. Run `npm install` and then `npm run dev`.
 
-## Deploy to Vercel later
+## Firebase setup
 
-Import the project in Vercel as a Vite app. Use `npm run build` for the build command and `dist` as the output directory. Set `VITE_LOGIN_USERNAME` and `VITE_LOGIN_PASSWORD` in Vercel's project environment variables before building. Before using real records, configure a Vercel Firewall custom rule for your network.
+The Firebase web config in `src/firebase.js` is public client configuration. Firestore Security Rules and Firebase Authentication protect the records.
 
-## Records and exports
+1. In Firebase Console, open project `management-cc447` and create a Cloud Firestore database.
+2. In **Authentication → Sign-in method**, enable **Email/Password**.
+3. In **Authentication → Users**, create the shared account with email `basegride@management-cc447.firebaseapp.com`. Set the password that staff will enter on the sign-in screen. The visible app username remains `BaseGride`.
+4. In **Firestore → Rules**, publish the rules from `firestore.rules`. They allow the app's single shared account to access only the Preciseway workspace collections. Do not replace them with public read/write rules.
+5. In **Authentication → Settings → Authorized domains**, add the deployed Vercel hostname (currently `management-seven-orpin.vercel.app`). Add `localhost` if you will use local development.
+6. Remove the old `VITE_LOGIN_PASSWORD` variable from Vercel. Firebase Authentication now verifies the password; it must not be compiled into the frontend.
 
-Records are saved in the current browser's local storage. There is no database or account sync, so records are specific to this browser and device. Member details, due records, expense records, and IT equipment can be edited; attendance can be amended with Present, Absent, Late, or Very late. Equipment records track category, model/details, quantity, available/in-use status, assignee, serial/tag, and notes. Laptop status can also be changed. Removing a member hides them from current attendance and laptop lists while preserving historical records and balances. Dues and other bills/expenses use an amount date, not a due date. Existing saved due dates are carried over into the amount-date field so the current local records remain intact. Amounts default to PKR. Attendance and dues exports are Excel workbooks (`.xlsx`) with detailed records and summaries; bills, expenses, and IT equipment have Excel and PDF exports too. The Settings page can export the full company workbook overall, by month, or by week. Excel exports use bold colored headings, section bands, alternating row colors, readable column widths, filters, and PKR number formatting. The PDF action opens the browser's print dialog; choose **Save as PDF** there.
+On the first successful login in a browser, existing local records are merged into Firestore. Remote records with the same record ID are kept. Subsequent changes sync to other signed-in browsers in real time. The app also caches a copy in each browser for quick loading; watch the header sync indicator and keep using **Settings → Download all website data** for backups.
 
-## Sign-in
+This project currently uses one shared Firebase account because the sign-in is `BaseGride`. Anyone with that account's password can access the company workspace. For individual employee access, add separate Firebase accounts and update the authentication/rules design before sharing the site broadly.
 
-The app shows a username/password form and keeps the sign-in for the current browser session. This is a client-side convenience gate: the credentials are included in the static website code and can be inspected or bypassed. Add server-side authentication before deploying sensitive company records to the public internet. The sign-in does not change or erase locally saved records.
+## Demand requests
 
-## Vercel and network access
+The **Demands** page stores the requester, requested item, quantity, details, request date, approval decision, and whether it has been given. The records are included in the overall, monthly, and weekly workbook exports.
 
-Deploying the React app to Vercel makes its pages reachable from the public internet by default. A browser app cannot read the Wi-Fi name (SSID), including `basegride 5ghz`. To allow only that network, use the Vercel project's **Firewall → Custom Rules** and deny requests whose IP address does not equal the router's public IP. Vercel WAF custom rules are available on all plans; Hobby allows up to three rules. Start with a log rule, confirm it matches outside IPs, then change its action to Deny. This protects by public IP, so other devices on that same Wi-Fi can also access the site. If the router's public IP changes, update the rule. The site cannot enforce this restriction until it is deployed and the rule is published in Vercel.
+## Vercel deployment
+
+The GitHub `main` branch is connected to Vercel, so pushing a commit starts a new production deployment. Set `VITE_LOGIN_USERNAME=BaseGride` only if you want to override the built-in username; there is no frontend password environment variable anymore.
+
+The site itself does not restrict access to a Wi-Fi name/SSID. Restricting it to the BaseGride network requires an IP-based rule at the hosting/network layer, plus the router's current public IP and a Vercel plan/feature that supports the needed production firewall rule. That restriction is separate from Firebase Authentication and is not configured by this app.
+
+## Reports
+
+Attendance, dues, bills/expenses, IT equipment, and demands have Excel exports; report pages can be saved as PDF through the browser print dialog. Settings can download the full company workbook overall, by month, or by week. Excel sheets have bold colored headings, section bands, alternating row colors, readable widths, filters, and PKR number formatting.

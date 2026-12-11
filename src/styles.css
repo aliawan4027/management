@@ -63,6 +63,8 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 3px s
 .topbar-right { display: flex; align-items: center; gap: 19px; }
 .today-chip { display: flex; align-items: center; gap: 7px; color: #808a80; font-size: 11px; }
 .live-dot { width: 7px; height: 7px; border-radius: 50%; background: #7eb080; box-shadow: 0 0 0 3px #edf5eb; }
+.today-chip.sync-error { color: #a85e55; }
+.sync-error .live-dot { background: #c87b70; box-shadow: 0 0 0 3px #faeeec; }
 .help-button { display: flex; align-items: center; gap: 6px; border: 0; background: none; color: #778077; font-size: 12px; }
 .top-profile { width: 29px; height: 29px; font-size: 12px; }
 .page-content { width: min(1170px, 100%); margin: 0 auto; padding: 36px 42px 22px; }
@@ -312,6 +314,14 @@ tr:last-child td { border-bottom: 0; }
 .equipment-in-use { border-color: #eadfc8; background: #faf5e9; color: #97743d; }
 .equipment-in-use i { background: #c4a259; }
 .equipment-notes-cell { max-width: 190px; color: #798278; white-space: normal; }
+.demand-panel table { min-width: 1140px; }
+.demand-item-cell { display: grid; min-width: 165px; gap: 5px; }
+.demand-item-cell b { color: #424c43; font-size: 12px; }
+.demand-item-cell small { max-width: 260px; color: #899289; font-size: 10px; line-height: 1.45; white-space: normal; }
+.decision-group { display: flex; flex-wrap: wrap; gap: 5px; }
+.decision-button { display: inline-flex; min-height: 29px; align-items: center; gap: 4px; padding: 0 7px; border: 1px solid #e7ebe5; border-radius: 7px; background: #fff; color: #7f897f; font-size: 10px; font-weight: 600; white-space: nowrap; }
+.decision-yes.decision-selected { border-color: #cfe0cb; background: #eef6ec; color: #4f7a50; }
+.decision-no.decision-selected { border-color: #ead8d4; background: #fcf1ef; color: #a86a62; }
 
 .modal-scrim { position: fixed; inset: 0; z-index: 15; display: grid; place-items: center; padding: 18px; background: rgb(29 38 30 / 35%); backdrop-filter: blur(3px); animation: scrim-in .14s ease-out; }
 .modal { width: min(100%, 460px); padding: 23px; border: 1px solid #e9ece6; border-radius: 14px; background: #fff; box-shadow: 0 18px 60px rgb(24 34 26 / 19%); animation: modal-in .18s ease-out; }
@@ -495,6 +505,7 @@ tr:last-child td { border-bottom: 0; }
 }
 
 .signin-page { display: grid; min-height: 100vh; place-content: center; padding: 42px 24px 20px; background: radial-gradient(ellipse at 14% 14%, #e8f0e8 0, transparent 38%), radial-gradient(ellipse at 91% 87%, #e6eff1 0, transparent 32%), #f5f7f3; }
+.signin-loading { padding: 38px 46px; border: 1px solid #e7ebe4; border-radius: 14px; background: #fff; color: #58705a; font-size: 14px; font-weight: 600; box-shadow: 0 16px 45px rgb(36 54 38 / 8%); }
 .signin-card { display: grid; grid-template-columns: minmax(0, 1.08fr) minmax(370px, .92fr); width: min(100%, 1040px); min-height: 590px; overflow: hidden; border: 1px solid #e4e9e2; border-radius: 18px; background: #fff; box-shadow: 0 24px 70px rgb(33 55 40 / 12%); }
 .signin-brand { display: flex; flex-direction: column; justify-content: center; gap: 25px; padding: 45px; background: linear-gradient(145deg, #244f51, #183a4c 68%, #1c3246); }
 .signin-brand img { display: block; width: 100%; height: auto; border: 1px solid rgb(255 255 255 / 9%); border-radius: 10px; box-shadow: 0 14px 35px rgb(10 28 42 / 20%); }

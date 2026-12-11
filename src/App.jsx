@@ -1,16 +1,17 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft, ArrowRight, ArrowUpRight, Banknote, CalendarDays,
-  Boxes, Check, CheckCheck, ChevronDown, CircleHelp, Clock3, CreditCard,
+  Boxes, Check, CheckCheck, ChevronDown, CircleHelp, Clock3, CreditCard, ClipboardList,
   Download, Laptop, LayoutDashboard, LogOut, MoreHorizontal, Pencil, Plus, Printer,
   Search, Settings2, ShieldCheck, UserRoundPlus, Users, Wallet, X,
 } from 'lucide-react';
 import * as XLSX from 'xlsx-js-style';
+import { onAuthStateChanged, signInWithEmailAndPassword, signOut as firebaseSignOut } from 'firebase/auth';
 import companyLogo from './PW Logo with Borders Dark.jpg';
+import { auth, FIREBASE_LOGIN_EMAIL } from './firebase.js';
+import { mergeLocalRecords, subscribeToBucket, unpackBucket, writeBucketDiff } from './firebaseStore.js';
 
-const LOGIN_USERNAME = import.meta.env.VITE_LOGIN_USERNAME || '';
-const LOGIN_PASSWORD = import.meta.env.VITE_LOGIN_PASSWORD || '';
-const AUTH_KEY = 'preciseway.session.v1';
+const LOGIN_USERNAME = import.meta.env.VITE_LOGIN_USERNAME || 'BaseGride';
 
 const STORE = {
   users: 'daybook.users.v1',
@@ -19,6 +20,7 @@ const STORE = {
   laptops: 'daybook.laptops.v1',
   expenses: 'preciseway.expenses.v1',
   equipment: 'preciseway.it-equipment.v1',
+  demands: 'preciseway.demands.v1',
 };
 
 function readStore(key, fallback) {
@@ -32,10 +34,74 @@ function readStore(key, fallback) {
   catch { return fallback; }
 }
 
-function useStoredState(key, fallback) {
+function syncErrorMessage(error) {
+  if (error?.code === 'permission-denied' || error?.code === 'unauthenticated') return 'Publish the Firestore rules to allow this signed-in account.';
+  if (error?.code === 'unavailable') return 'Firebase is temporarily unreachable. Changes remain on this device until it reconnects.';
+  return 'Firebase sync needs attention. Check Authentication, Firestore, and the published rules.';
+}
+
+function useFirebaseState(bucket, key, fallback) {
   const [value, setValue] = useState(() => readStore(key, fallback));
-  useEffect(() => { localStorage.setItem(key, JSON.stringify(value)); }, [key, value]);
-  return [value, setValue];
+  const valueRef = useRef(value);
+  const readyRef = useRef(false);
+  const [syncState, setSyncState] = useState('connecting');
+  const [syncError, setSyncError] = useState('');
+
+  useEffect(() => {
+    let active = true;
+    const unsubscribe = subscribeToBucket(bucket, (records, metadata) => {
+      if (!active) return;
+      if (!readyRef.current && metadata.fromCache) return;
+
+      const remote = unpackBucket(bucket, records);
+      if (!readyRef.current) {
+        const local = readStore(key, fallback);
+        const merged = mergeLocalRecords(bucket, records, local);
+        readyRef.current = true;
+        valueRef.current = merged.value;
+        setValue(merged.value);
+        localStorage.setItem(key, JSON.stringify(merged.value));
+        setSyncError('');
+        setSyncState(merged.hasLocalOnly ? 'syncing' : 'synced');
+        if (merged.hasLocalOnly) {
+          writeBucketDiff(bucket, remote, merged.value)
+            .then(() => { if (active) setSyncState('synced'); })
+            .catch((error) => { if (active) { setSyncError(syncErrorMessage(error)); setSyncState('error'); } });
+        }
+        return;
+      }
+
+      valueRef.current = remote;
+      setValue(remote);
+      localStorage.setItem(key, JSON.stringify(remote));
+      setSyncError('');
+      setSyncState(metadata.hasPendingWrites ? 'syncing' : 'synced');
+    }, (error) => {
+      if (!active) return;
+      setSyncError(syncErrorMessage(error));
+      setSyncState('error');
+    });
+
+    return () => { active = false; unsubscribe(); };
+  }, [bucket, key]);
+
+  const updateValue = (updater) => {
+    const previous = valueRef.current;
+    const next = typeof updater === 'function' ? updater(previous) : updater;
+    if (Object.is(previous, next)) return;
+    valueRef.current = next;
+    setValue(next);
+    localStorage.setItem(key, JSON.stringify(next));
+    if (!readyRef.current) {
+      setSyncState('connecting');
+      return;
+    }
+    setSyncState('syncing');
+    writeBucketDiff(bucket, previous, next)
+      .catch((error) => { setSyncError(syncErrorMessage(error)); setSyncState('error'); });
+  };
+
+  return [value, updateValue, syncState, syncError];
 }
 
 const pad = (n) => String(n).padStart(2, '0');
@@ -201,6 +267,41 @@ function EquipmentModal({ item, onClose, onSave }) {
   </Modal>;
 }
 
+function DemandModal({ demand, users, onClose, onSave }) {
+  const selectableUsers = users.filter((user) => user.active !== false || user.id === demand?.userId);
+  const [userId, setUserId] = useState(demand?.userId || selectableUsers[0]?.id || '');
+  const [title, setTitle] = useState(demand?.title || '');
+  const [details, setDetails] = useState(demand?.details || '');
+  const [quantity, setQuantity] = useState(demand?.quantity ?? 1);
+  const [requestedAt, setRequestedAt] = useState(demand?.requestedAt || demand?.createdAt || today());
+  const submit = (event) => {
+    event.preventDefault();
+    if (!userId || !title.trim() || Number(quantity) < 1) return;
+    onSave({
+      ...(demand || {}),
+      id: demand?.id || crypto.randomUUID(),
+      userId,
+      title: title.trim(),
+      details: details.trim(),
+      quantity: Math.floor(Number(quantity)),
+      requestedAt,
+      approvalStatus: demand?.approvalStatus || 'not-approved',
+      fulfillmentStatus: demand?.fulfillmentStatus || 'not-given',
+      createdAt: demand?.createdAt || today(),
+      updatedAt: today(),
+    });
+  };
+  return <Modal title={demand ? 'Edit demand request' : 'Add a demand request'} subtitle={demand ? 'Amend the requester, item, quantity, details, or date.' : 'Record something a team member needs.'} onClose={onClose}>
+    <form onSubmit={submit} className="form-stack">
+      <label className="field"><span>Requested by <b>*</b></span><select value={userId} onChange={(event) => setUserId(event.target.value)} required>{selectableUsers.map((user) => <option key={user.id} value={user.id}>{user.name}{user.active === false ? ' (removed)' : ''}</option>)}</select></label>
+      <label className="field"><span>Demand / item needed <b>*</b></span><input autoFocus value={title} onChange={(event) => setTitle(event.target.value)} placeholder="e.g. Laptop charger or transport allowance" required /></label>
+      <div className="form-grid"><label className="field"><span>Quantity</span><input type="number" min="1" step="1" value={quantity} onChange={(event) => setQuantity(event.target.value)} required /></label><label className="field"><span>Request date</span><input type="date" value={requestedAt} onChange={(event) => setRequestedAt(event.target.value)} required /></label></div>
+      <label className="field"><span>Details / reason <small>Optional</small></span><input value={details} onChange={(event) => setDetails(event.target.value)} placeholder="Add any useful details" /></label>
+      <div className="modal-actions"><button className="button button-quiet" type="button" onClick={onClose}>Cancel</button><button className="button button-primary" type="submit">{demand ? <><Check size={16} /> Save changes</> : <><Plus size={16} /> Add demand</>}</button></div>
+    </form>
+  </Modal>;
+}
+
 function Modal({ title, subtitle, onClose, children }) {
   useEffect(() => {
     const closeOnEscape = (event) => { if (event.key === 'Escape') onClose(); };
@@ -212,41 +313,60 @@ function Modal({ title, subtitle, onClose, children }) {
   </section></div>;
 }
 
-function SignIn({ onSignIn }) {
+function SignIn() {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
-  const submit = (event) => {
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const submit = async (event) => {
     event.preventDefault();
-    if (username.trim() !== LOGIN_USERNAME || password !== LOGIN_PASSWORD) {
+    if (username.trim() !== LOGIN_USERNAME) {
       setError('Username or password is incorrect.');
       return;
     }
-    onSignIn();
+    setIsSubmitting(true);
+    try {
+      await signInWithEmailAndPassword(auth, FIREBASE_LOGIN_EMAIL, password);
+    } catch (authError) {
+      if (authError.code === 'auth/operation-not-allowed') {
+        setError('Enable Email/Password in Firebase Authentication and create the Preciseway login account first.');
+      } else if (authError.code === 'auth/network-request-failed') {
+        setError('Firebase could not be reached. Check your internet connection and try again.');
+      } else {
+        setError('Username or password is incorrect, or the Firebase login account has not been created yet.');
+      }
+    } finally {
+      setIsSubmitting(false);
+    }
   };
   return <main className="signin-page">
     <section className="signin-card">
       <div className="signin-brand"><img src={companyLogo} alt="Preciseway Engineering logo" /><div className="signin-brand-copy"><span>PRECISION IN EVERY DETAIL</span><b>Preciseway Engineering</b><small>Team management workspace</small></div></div>
-      <div className="signin-form-side"><div className="signin-heading"><span className="section-kicker">COMPANY WORKSPACE</span><h1>Welcome back</h1><p>Sign in to continue to your team dashboard.</p></div><form className="form-stack signin-form" onSubmit={submit}><label className="field"><span>Username</span><input autoComplete="username" autoFocus value={username} onChange={(event) => { setUsername(event.target.value); setError(''); }} placeholder="Enter your username" required /></label><label className="field"><span>Password</span><input type="password" autoComplete="current-password" value={password} onChange={(event) => { setPassword(event.target.value); setError(''); }} placeholder="Enter your password" required /></label>{error && <p className="signin-error" role="alert">{error}</p>}<button className="button button-primary signin-submit" type="submit">Sign in <ArrowRight size={16} /></button></form><div className="signin-local-note"><ShieldCheck size={15} /><span>Workspace records stay in this browser.</span></div></div>
+      <div className="signin-form-side"><div className="signin-heading"><span className="section-kicker">COMPANY WORKSPACE</span><h1>Welcome back</h1><p>Sign in to continue to your team dashboard.</p></div><form className="form-stack signin-form" onSubmit={submit}><label className="field"><span>Username</span><input autoComplete="username" autoFocus value={username} onChange={(event) => { setUsername(event.target.value); setError(''); }} placeholder="Enter your username" required /></label><label className="field"><span>Password</span><input type="password" autoComplete="current-password" value={password} onChange={(event) => { setPassword(event.target.value); setError(''); }} placeholder="Enter your password" required /></label>{error && <p className="signin-error" role="alert">{error}</p>}<button className="button button-primary signin-submit" type="submit" disabled={isSubmitting}>{isSubmitting ? 'Signing in…' : 'Sign in'} <ArrowRight size={16} /></button></form><div className="signin-local-note"><ShieldCheck size={15} /><span>Records sync across signed-in devices.</span></div></div>
     </section>
     <footer className="signin-footer">Preciseway Engineering <i /> Secure team access</footer>
   </main>;
 }
 
 function App() {
-  const [authenticated, setAuthenticated] = useState(() => sessionStorage.getItem(AUTH_KEY) === 'signed-in');
-  const signIn = () => { sessionStorage.setItem(AUTH_KEY, 'signed-in'); setAuthenticated(true); };
-  const signOut = () => { sessionStorage.removeItem(AUTH_KEY); setAuthenticated(false); };
-  return authenticated ? <TeamManager onSignOut={signOut} /> : <SignIn onSignIn={signIn} />;
+  const [user, setUser] = useState(null);
+  const [authReady, setAuthReady] = useState(false);
+  useEffect(() => onAuthStateChanged(auth, (nextUser) => {
+    setUser(nextUser?.email?.toLowerCase() === FIREBASE_LOGIN_EMAIL ? nextUser : null);
+    setAuthReady(true);
+  }), []);
+  if (!authReady) return <main className="signin-page"><section className="signin-loading">Connecting to Preciseway workspace…</section></main>;
+  return user ? <TeamManager onSignOut={() => firebaseSignOut(auth)} /> : <SignIn />;
 }
 
 function TeamManager({ onSignOut }) {
-  const [users, setUsers] = useStoredState(STORE.users, []);
-  const [attendance, setAttendance] = useStoredState(STORE.attendance, {});
-  const [dues, setDues] = useStoredState(STORE.dues, []);
-  const [laptops, setLaptops] = useStoredState(STORE.laptops, {});
-  const [expenses, setExpenses] = useStoredState(STORE.expenses, []);
-  const [equipment, setEquipment] = useStoredState(STORE.equipment, []);
+  const [users, setUsers, usersSync, usersError] = useFirebaseState('users', STORE.users, []);
+  const [attendance, setAttendance, attendanceSync, attendanceError] = useFirebaseState('attendance', STORE.attendance, {});
+  const [dues, setDues, duesSync, duesError] = useFirebaseState('dues', STORE.dues, []);
+  const [laptops, setLaptops, laptopsSync, laptopsError] = useFirebaseState('laptops', STORE.laptops, {});
+  const [expenses, setExpenses, expensesSync, expensesError] = useFirebaseState('expenses', STORE.expenses, []);
+  const [equipment, setEquipment, equipmentSync, equipmentError] = useFirebaseState('equipment', STORE.equipment, []);
+  const [demands, setDemands, demandsSync, demandsError] = useFirebaseState('demands', STORE.demands, []);
   const [activeTab, setActiveTab] = useState('overview');
   const [selectedDate, setSelectedDate] = useState(today());
   const [modal, setModal] = useState(null);
@@ -254,6 +374,7 @@ function TeamManager({ onSignOut }) {
   const [editingDue, setEditingDue] = useState(null);
   const [editingExpense, setEditingExpense] = useState(null);
   const [editingEquipment, setEditingEquipment] = useState(null);
+  const [editingDemand, setEditingDemand] = useState(null);
   const [printMode, setPrintMode] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
   const [duesMemberFilter, setDuesMemberFilter] = useState('all');
@@ -276,6 +397,7 @@ function TeamManager({ onSignOut }) {
   const inUseEquipment = equipment.filter((item) => item.status === 'in-use').reduce((sum, item) => sum + Number(item.quantity || 0), 0);
   const filteredUsers = useMemo(() => activeUsers.filter((user) => `${user.name} ${user.contact ?? ''}`.toLowerCase().includes(searchTerm.toLowerCase())), [activeUsers, searchTerm]);
   const filteredEquipment = useMemo(() => equipment.filter((item) => `${item.name} ${item.category} ${item.details} ${item.assignedTo} ${item.serial} ${item.notes}`.toLowerCase().includes(searchTerm.toLowerCase())), [equipment, searchTerm]);
+  const filteredDemands = useMemo(() => demands.filter((item) => `${item.title} ${item.details || ''} ${users.find((user) => user.id === item.userId)?.name || ''}`.toLowerCase().includes(searchTerm.toLowerCase())), [demands, users, searchTerm]);
   const displayDate = shortDate(selectedDate, { weekday: 'long', month: 'long', day: 'numeric' });
   const membersWithDues = new Set(outstanding.map((item) => item.userId)).size;
   const effectiveDuesMember = duesMemberFilter === 'all' && users.length === 1 ? users[0].id : duesMemberFilter;
@@ -287,6 +409,9 @@ function TeamManager({ onSignOut }) {
   const scopedMembersWithDues = new Set(scopedOutstanding.map((due) => due.userId)).size;
   const visibleDues = scopedDues.filter((due) => (users.find((user) => user.id === due.userId)?.name || '').toLowerCase().includes(searchTerm.toLowerCase()));
   const selectedDuesPerson = users.find((user) => user.id === effectiveDuesMember);
+  const syncStatuses = [usersSync, attendanceSync, duesSync, laptopsSync, expensesSync, equipmentSync, demandsSync];
+  const syncIssue = usersError || attendanceError || duesError || laptopsError || expensesError || equipmentError || demandsError;
+  const syncLabel = syncStatuses.includes('error') ? 'Sync needs attention' : syncStatuses.includes('connecting') ? 'Connecting to cloud' : syncStatuses.includes('syncing') ? 'Syncing changes' : 'Changes synced';
 
   useEffect(() => {
     const finishPrint = () => { setPrintMode(false); document.title = 'Preciseway Engineering — Team Manager'; };
@@ -299,11 +424,12 @@ function TeamManager({ onSignOut }) {
   }, [dues, setDues]);
 
   const notify = (message) => { setNotice(message); window.setTimeout(() => setNotice(''), 2700); };
-  const openUserModal = (user = null) => { setEditingUser(user); setEditingDue(null); setModal('user'); };
-  const openDueModal = (due = null) => { setEditingDue(due); setEditingUser(null); setModal('due'); };
-  const closeModal = () => { setModal(null); setEditingUser(null); setEditingDue(null); setEditingExpense(null); setEditingEquipment(null); };
-  const openExpenseModal = (expense = null) => { setEditingExpense(expense); setEditingUser(null); setEditingDue(null); setModal('expense'); };
-  const openEquipmentModal = (item = null) => { setEditingEquipment(item); setEditingUser(null); setEditingDue(null); setEditingExpense(null); setModal('equipment'); };
+  const openUserModal = (user = null) => { setEditingUser(user); setEditingDemand(null); setEditingDue(null); setEditingExpense(null); setEditingEquipment(null); setModal('user'); };
+  const openDueModal = (due = null) => { setEditingDue(due); setEditingUser(null); setEditingExpense(null); setEditingEquipment(null); setEditingDemand(null); setModal('due'); };
+  const closeModal = () => { setModal(null); setEditingUser(null); setEditingDue(null); setEditingExpense(null); setEditingEquipment(null); setEditingDemand(null); };
+  const openExpenseModal = (expense = null) => { setEditingExpense(expense); setEditingUser(null); setEditingDue(null); setEditingEquipment(null); setEditingDemand(null); setModal('expense'); };
+  const openEquipmentModal = (item = null) => { setEditingEquipment(item); setEditingUser(null); setEditingDue(null); setEditingExpense(null); setEditingDemand(null); setModal('equipment'); };
+  const openDemandModal = (demand = null) => { setEditingDemand(demand); setEditingUser(null); setEditingDue(null); setEditingExpense(null); setEditingEquipment(null); setModal('demand'); };
   const saveUser = (user) => {
     const isUpdate = users.some((current) => current.id === user.id);
     setUsers((current) => isUpdate ? current.map((person) => person.id === user.id ? user : person) : [...current, user]);
@@ -323,6 +449,20 @@ function TeamManager({ onSignOut }) {
     const isUpdate = equipment.some((current) => current.id === item.id);
     setEquipment((current) => isUpdate ? current.map((record) => record.id === item.id ? item : record) : [item, ...current]);
     closeModal(); notify(isUpdate ? 'Equipment details updated' : 'Equipment added');
+  };
+  const saveDemand = (demand) => {
+    const isUpdate = demands.some((current) => current.id === demand.id);
+    setDemands((current) => isUpdate ? current.map((item) => item.id === demand.id ? demand : item) : [demand, ...current]);
+    closeModal(); notify(isUpdate ? 'Demand details updated' : 'Demand added');
+  };
+  const updateDemandStatus = (demand, field, value) => {
+    setDemands((current) => current.map((item) => item.id === demand.id ? { ...item, [field]: value, updatedAt: today() } : item));
+    notify(field === 'approvalStatus' ? `Demand marked ${value === 'approved' ? 'approved' : 'not approved'}` : `Demand marked ${value === 'given' ? 'given' : 'not given'}`);
+  };
+  const removeDemand = (demand) => {
+    if (!window.confirm(`Remove the demand “${demand.title}”?`)) return;
+    setDemands((current) => current.filter((item) => item.id !== demand.id));
+    notify('Demand removed');
   };
   const removeEquipment = (item) => {
     if (!window.confirm(`Remove ${item.name} from the equipment register?`)) return;
@@ -386,6 +526,12 @@ function TeamManager({ onSignOut }) {
     downloadWorkbook(`preciseway-it-equipment-${today()}.xlsx`, [{ name: 'IT equipment', rows }]);
     notify('IT equipment Excel workbook downloaded');
   };
+  const exportDemands = () => {
+    const byId = Object.fromEntries(users.map((user) => [user.id, user]));
+    const rows = [['Request date', 'Requested by', 'Demand / item', 'Quantity', 'Details / reason', 'Approval', 'Given'], ...demands.map((demand) => [demand.requestedAt || demand.createdAt || '', byId[demand.userId]?.name || 'Removed member', demand.title, Number(demand.quantity) || 1, demand.details || '', demand.approvalStatus === 'approved' ? 'Approved' : 'Not approved', demand.fulfillmentStatus === 'given' ? 'Given' : 'Not given'])];
+    downloadWorkbook(`preciseway-demands-${today()}.xlsx`, [{ name: 'Demand requests', rows }]);
+    notify('Demand requests Excel workbook downloaded');
+  };
   const exportAllData = () => {
     const range = getReportRange(exportRangeType, exportMonth, exportWeekDate);
     const byId = Object.fromEntries(users.map((user) => [user.id, user]));
@@ -405,6 +551,8 @@ function TeamManager({ onSignOut }) {
     }
     const expenseItems = expenses.filter((expense) => dateIsInRange(expense.amountDate || expense.createdAt, range));
     const expenseRows = [['Amount date', 'Details', 'Category', 'Amount (PKR)'], ...expenseItems.map((expense) => [expense.amountDate || expense.createdAt || '', expense.details, expense.category, expense.amount])];
+    const demandItems = demands.filter((demand) => dateIsInRange(demand.requestedAt || demand.createdAt, range));
+    const demandRows = [['Request date', 'Requested by', 'Demand / item', 'Quantity', 'Details / reason', 'Approval', 'Given'], ...demandItems.map((demand) => [demand.requestedAt || demand.createdAt || '', byId[demand.userId]?.name || 'Removed member', demand.title, Number(demand.quantity) || 1, demand.details || '', demand.approvalStatus === 'approved' ? 'Approved' : 'Not approved', demand.fulfillmentStatus === 'given' ? 'Given' : 'Not given'])];
     const categorySummary = [['Category', 'Records', 'Total (PKR)']];
     for (const category of [...new Set(expenseItems.map((item) => item.category))].sort()) {
       const entries = expenseItems.filter((item) => item.category === category);
@@ -428,6 +576,10 @@ function TeamManager({ onSignOut }) {
       ['Paid dues in period (PKR)', dueItems.filter((due) => due.status === 'paid').reduce((sum, due) => sum + Number(due.amount), 0)],
       ['OTHER BILLS & EXPENSES', ''],
       ['Other bills/expenses in period (PKR)', expenseItems.reduce((sum, item) => sum + Number(item.amount), 0)],
+      ['DEMAND REQUESTS', ''],
+      ['Demand requests in period', demandItems.length],
+      ['Approved requests', demandItems.filter((item) => item.approvalStatus === 'approved').length],
+      ['Given requests', demandItems.filter((item) => item.fulfillmentStatus === 'given').length],
       ['LAPTOP REGISTER', ''],
       ['Current laptops in', activeLaptopCount],
       ['Current laptops out', outCount],
@@ -446,6 +598,7 @@ function TeamManager({ onSignOut }) {
       { name: 'Dues summary', rows: duesSummary },
       { name: 'Other expenses', rows: expenseRows },
       { name: 'Expense summary', rows: categorySummary },
+      { name: 'Demand requests', rows: demandRows },
       { name: 'Laptop register', rows: laptopRows },
       { name: 'IT equipment', rows: equipmentRows },
     ]);
@@ -458,10 +611,11 @@ function TeamManager({ onSignOut }) {
     { id: 'dues', label: 'Dues & payments', icon: Wallet, badge: outstanding.length || null },
     { id: 'expenses', label: 'Other bills / expenses', icon: Banknote },
     { id: 'it-equipment', label: 'IT Equipment', icon: Boxes },
+    { id: 'demands', label: 'Demands', icon: ClipboardList },
     { id: 'laptops', label: 'Laptop register', icon: Laptop },
     { id: 'settings', label: 'Settings', icon: Settings2 },
   ];
-  const tabTitles = { overview: 'Overview', attendance: 'Attendance', dues: 'Dues & payments', expenses: 'Other bills / expenses', 'it-equipment': 'IT Equipment', laptops: 'Laptop register', settings: 'Settings' };
+  const tabTitles = { overview: 'Overview', attendance: 'Attendance', dues: 'Dues & payments', expenses: 'Other bills / expenses', 'it-equipment': 'IT Equipment', demands: 'Demand requests', laptops: 'Laptop register', settings: 'Settings' };
 
   return <div className="app-shell">
     <aside className="sidebar">
@@ -474,12 +628,12 @@ function TeamManager({ onSignOut }) {
       })}</nav>
       <div className="side-divider" />
       <div className="sidebar-spacer" />
-      <div className="storage-card"><span className="storage-mark"><ShieldCheck size={17} /></span><div><b>Your data stays private</b><p>Saved on this device only.</p></div><button onClick={() => notify('Your records never leave this browser')} aria-label="About local storage"><ArrowUpRight size={15} /></button></div>
+      <div className="storage-card"><span className="storage-mark"><ShieldCheck size={17} /></span><div><b>Shared company workspace</b><p>{syncIssue || (syncLabel === 'Changes synced' ? 'Cloud-synced across devices.' : syncLabel)}</p></div><button title={syncIssue || 'Workspace data syncs through Firebase'} onClick={() => notify(syncIssue || syncLabel)} aria-label="About cloud sync"><ArrowUpRight size={15} /></button></div>
       <div className="profile-row"><span className="profile-avatar">PE</span><div className="profile-copy"><b>Preciseway Engineering</b><small>Team management</small></div><MoreHorizontal size={18} className="muted-icon" /></div>
     </aside>
 
     <main className="main-area">
-      <header className="topbar"><div className="breadcrumb"><span>Preciseway Engineering</span><span className="crumb-slash">/</span><b>{tabTitles[activeTab]}</b></div><div className="topbar-right"><span className="today-chip"><span className="live-dot" /> All changes saved</span><button className="help-button" onClick={() => notify('Tip: export your records regularly to keep a backup')}><CircleHelp size={17} /><span>Help</span></button><button className="profile-avatar top-profile sign-out-button" title="Sign out" aria-label="Sign out" onClick={onSignOut}><LogOut size={14} /></button></div></header>
+      <header className="topbar"><div className="breadcrumb"><span>Preciseway Engineering</span><span className="crumb-slash">/</span><b>{tabTitles[activeTab]}</b></div><div className="topbar-right"><span className={`today-chip ${syncStatuses.includes('error') ? 'sync-error' : ''}`} title={syncIssue || 'Your records are shared with the workspace'}><span className="live-dot" /> {syncLabel}</span><button className="help-button" onClick={() => notify('Tip: export your records regularly to keep a backup')}><CircleHelp size={17} /><span>Help</span></button><button className="profile-avatar top-profile sign-out-button" title="Sign out" aria-label="Sign out" onClick={onSignOut}><LogOut size={14} /></button></div></header>
       <div className="page-content">
         {activeTab === 'overview' && <>
           <div className="welcome-row"><div><div className="eyebrow">{new Date().toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' }).toUpperCase()}</div><h1>Preciseway Engineering at a glance.</h1><p className="page-subtitle">Attendance, member dues, and laptop tracking for your team.</p></div><button className="button button-primary" onClick={() => openUserModal()}><UserRoundPlus size={17} /> Add a member</button></div>
@@ -508,7 +662,7 @@ function TeamManager({ onSignOut }) {
             <button className="quick-card" onClick={() => setActiveTab('laptops')}><span className="quick-icon q-purple"><Laptop size={18} /></span><span><b>Laptop register</b><small>See who has a device</small></span><ArrowUpRight size={16} className="quick-arrow" /></button>
             <button className="quick-card" onClick={() => { setActiveTab('dues'); exportDues(); }}><span className="quick-icon q-green"><Download size={18} /></span><span><b>Export dues summary</b><small>Download an Excel-ready sheet</small></span><ArrowUpRight size={16} className="quick-arrow" /></button>
           </div></section>
-          <footer className="page-footer"><span>Preciseway Engineering · Team management</span><span>Stored locally on this device <span className="footer-dot">·</span> <button onClick={() => notify('Export your reports any time for safekeeping')}>About your data</button></span></footer>
+          <footer className="page-footer"><span>Preciseway Engineering · Team management</span><span>Shared with signed-in workspace users <span className="footer-dot">·</span> <button onClick={() => notify(syncIssue || syncLabel)}>About your data</button></span></footer>
         </>}
 
         {activeTab === 'attendance' && <>
@@ -534,7 +688,7 @@ function TeamManager({ onSignOut }) {
 
         {activeTab === 'expenses' && <>
           <div className="welcome-row page-title-row"><div><div className="eyebrow">PRECISEWAY ENGINEERING · ACCOUNTS</div><h1>Other bills & expenses</h1><p className="page-subtitle">Record company bills, supplies, travel, and other spending.</p></div><div className="title-actions"><button className="button button-quiet" onClick={() => printReport('other-bills-expenses')}><Printer size={16} /> Save as PDF</button><button className="button button-quiet" onClick={exportExpenses}><Download size={16} /> Export Excel</button><button className="button button-primary" onClick={() => openExpenseModal()}><Plus size={16} /> Add expense</button></div></div>
-          <div className="stats-grid dues-stats"><StatCard label="Total expenses" value={money(expenseTotal)} note="All recorded bills and expenses" icon={Banknote} tone="amber" /><StatCard label="Expense records" value={expenses.length} note="Saved in this browser" icon={CreditCard} tone="blue" /><StatCard label="This month" value={money(expenses.filter((item) => (item.amountDate || item.createdAt || '').startsWith(today().slice(0, 7))).reduce((sum, item) => sum + Number(item.amount), 0))} note="Recorded in the current month" icon={CalendarDays} tone="violet" /><StatCard label="Categories" value={new Set(expenses.map((item) => item.category)).size} note="Types of business spending" icon={Wallet} tone="green" /></div>
+          <div className="stats-grid dues-stats"><StatCard label="Total expenses" value={money(expenseTotal)} note="All recorded bills and expenses" icon={Banknote} tone="amber" /><StatCard label="Expense records" value={expenses.length} note="Shared workspace records" icon={CreditCard} tone="blue" /><StatCard label="This month" value={money(expenses.filter((item) => (item.amountDate || item.createdAt || '').startsWith(today().slice(0, 7))).reduce((sum, item) => sum + Number(item.amount), 0))} note="Recorded in the current month" icon={CalendarDays} tone="violet" /><StatCard label="Categories" value={new Set(expenses.map((item) => item.category)).size} note="Types of business spending" icon={Wallet} tone="green" /></div>
           <section className="panel ledger-panel"><div className="panel-heading ledger-heading"><div><span className="section-kicker">BILLS & EXPENSES</span><h2>Expense register</h2></div><div className="ledger-actions"><label className="search-box"><Search size={15} /><input placeholder="Search expense details" value={searchTerm} onChange={(e) => setSearchTerm(e.target.value)} /></label><button className="button button-primary button-small" onClick={() => openExpenseModal()}><Plus size={15} /> Add expense</button></div></div>
             {expenses.filter((expense) => `${expense.details} ${expense.category}`.toLowerCase().includes(searchTerm.toLowerCase())).length ? <div className="table-scroll"><table><thead><tr><th>AMOUNT DATE</th><th>DETAILS</th><th>CATEGORY</th><th>AMOUNT</th><th>ACTIONS</th></tr></thead><tbody>{expenses.filter((expense) => `${expense.details} ${expense.category}`.toLowerCase().includes(searchTerm.toLowerCase())).map((expense) => <tr key={expense.id}><td>{shortDate(expense.amountDate || expense.createdAt)}</td><td className="expense-details-cell">{expense.details}</td><td><span className="category-chip">{expense.category}</span></td><td className="amount-cell">{money(expense.amount)}</td><td className="row-actions"><button className="row-menu" title="Edit expense" aria-label={`Edit ${expense.details}`} onClick={() => openExpenseModal(expense)}><Pencil size={14} /></button><button className="row-menu" title="Remove expense" aria-label={`Remove ${expense.details}`} onClick={() => setExpenses((list) => list.filter((item) => item.id !== expense.id))}><X size={15} /></button></td></tr>)}</tbody></table></div> : <EmptyState icon={Banknote} title="No bills or expenses yet" description="Add a company bill or expense to start the register." action={<button className="button button-primary button-small" onClick={() => openExpenseModal()}><Plus size={15} /> Add expense</button>} />}
             {expenses.length > 0 && <div className="ledger-footer"><span>{expenses.filter((expense) => `${expense.details} ${expense.category}`.toLowerCase().includes(searchTerm.toLowerCase())).length} of {expenses.length} records</span><span>Use the pencil to edit any entry</span></div>}</section>
@@ -548,6 +702,19 @@ function TeamManager({ onSignOut }) {
             {equipment.length > 0 && <div className="ledger-footer"><span>{filteredEquipment.length} of {equipment.length} records · {equipmentTotal} total units</span><span>Edit a row to update its details or status</span></div>}</section>
         </>}
 
+        {activeTab === 'demands' && <>
+          <div className="welcome-row page-title-row"><div><div className="eyebrow">TEAM REQUESTS</div><h1>Demand requests</h1><p className="page-subtitle">Track what the team needs, approval decisions, and what has been given.</p></div><div className="title-actions"><button className="button button-quiet" onClick={() => printReport('demand-requests')}><Printer size={16} /> Save as PDF</button><button className="button button-quiet" onClick={exportDemands}><Download size={16} /> Export Excel</button><button className="button button-primary" disabled={!activeUsers.length} onClick={() => openDemandModal()}><Plus size={16} /> Add a demand</button></div></div>
+          <div className="stats-grid dues-stats demand-stats"><StatCard label="Total demands" value={demands.length} note="All team requests" icon={ClipboardList} tone="green" /><StatCard label="Approved" value={demands.filter((item) => item.approvalStatus === 'approved').length} note="Approved requests" icon={CheckCheck} tone="blue" /><StatCard label="Not approved" value={demands.filter((item) => item.approvalStatus !== 'approved').length} note="Awaiting or declined" icon={X} tone="amber" /><StatCard label="Given" value={demands.filter((item) => item.fulfillmentStatus === 'given').length} note="Requests fulfilled" icon={Boxes} tone="violet" /></div>
+          <section className="panel ledger-panel demand-panel"><div className="panel-heading ledger-heading"><div><span className="section-kicker">DEMAND REGISTER</span><h2>Team demands</h2></div><div className="ledger-actions"><label className="search-box"><Search size={15} /><input placeholder="Search demands or members" value={searchTerm} onChange={(event) => setSearchTerm(event.target.value)} /></label><button className="button button-primary button-small" disabled={!activeUsers.length} onClick={() => openDemandModal()}><Plus size={15} /> Add a demand</button></div></div>
+            {filteredDemands.length ? <div className="table-scroll"><table><thead><tr><th>REQUEST DATE</th><th>REQUESTED BY</th><th>DEMAND / ITEM</th><th>APPROVAL</th><th>FULFILMENT</th><th>ACTIONS</th></tr></thead><tbody>{filteredDemands.map((demand, index) => {
+              const user = users.find((person) => person.id === demand.userId);
+              const approval = demand.approvalStatus || 'not-approved';
+              const fulfillment = demand.fulfillmentStatus || 'not-given';
+              return <tr key={demand.id}><td>{shortDate(demand.requestedAt || demand.createdAt)}</td><td><span className="person-cell"><Avatar name={user?.name || '?'} index={index} small /><span><b>{user?.name || 'Removed member'}</b><small>{user?.role || 'Archived profile'}</small></span></span></td><td><span className="demand-item-cell"><b>{demand.title}</b><small>Quantity: {Number(demand.quantity) || 1}{demand.details ? ` · ${demand.details}` : ''}</small></span></td><td><div className="decision-group"><button className={`decision-button decision-yes ${approval === 'approved' ? 'decision-selected' : ''}`} aria-pressed={approval === 'approved'} onClick={() => updateDemandStatus(demand, 'approvalStatus', 'approved')}><Check size={13} /> Approved</button><button className={`decision-button decision-no ${approval === 'not-approved' ? 'decision-selected' : ''}`} aria-pressed={approval === 'not-approved'} onClick={() => updateDemandStatus(demand, 'approvalStatus', 'not-approved')}><X size={13} /> Not approved</button></div></td><td><div className="decision-group"><button className={`decision-button decision-yes ${fulfillment === 'given' ? 'decision-selected' : ''}`} aria-pressed={fulfillment === 'given'} onClick={() => updateDemandStatus(demand, 'fulfillmentStatus', 'given')}><Check size={13} /> Given</button><button className={`decision-button decision-no ${fulfillment === 'not-given' ? 'decision-selected' : ''}`} aria-pressed={fulfillment === 'not-given'} onClick={() => updateDemandStatus(demand, 'fulfillmentStatus', 'not-given')}><X size={13} /> Not given</button></div></td><td className="row-actions"><button className="row-menu" title="Edit demand" aria-label={`Edit ${demand.title}`} onClick={() => openDemandModal(demand)}><Pencil size={14} /></button><button className="row-menu" title="Remove demand" aria-label={`Remove ${demand.title}`} onClick={() => removeDemand(demand)}><X size={15} /></button></td></tr>;
+            })}</tbody></table></div> : <EmptyState icon={ClipboardList} title={searchTerm ? 'No matching demands' : 'No demands yet'} description={searchTerm ? 'Try another demand or member name.' : 'Add a team member first, then record the items or support they need.'} action={!searchTerm && <button className="button button-primary button-small" onClick={() => activeUsers.length ? openDemandModal() : openUserModal()}><Plus size={15} /> {activeUsers.length ? 'Add a demand' : 'Add a member'}</button>} />}
+            {demands.length > 0 && <div className="ledger-footer"><span>{filteredDemands.length} of {demands.length} requests</span><span>Choose approval and fulfilment status for each demand</span></div>}</section>
+        </>}
+
         {activeTab === 'settings' && <>
           <div className="welcome-row page-title-row"><div><div className="eyebrow">PRECISEWAY ENGINEERING</div><h1>Member settings</h1><p className="page-subtitle">Update member details or remove someone who has left.</p></div><button className="button button-primary" onClick={() => openUserModal()}><UserRoundPlus size={16} /> Add a member</button></div>
           <section className="panel member-settings-panel"><div className="panel-heading ledger-heading"><div><span className="section-kicker">TEAM MEMBERS</span><h2>Member list</h2></div><span className="settings-count">{activeUsers.length} active</span></div>
@@ -557,7 +724,7 @@ function TeamManager({ onSignOut }) {
             })}</tbody></table></div> : <EmptyState icon={Users} title="No members yet" description="Add your first member to start tracking the team." action={<button className="button button-primary button-small" onClick={() => openUserModal()}><Plus size={15} /> Add a member</button>} />}
             <div className="settings-footnote"><ShieldCheck size={15} /><span>Removing someone hides them from new attendance and laptop lists. Their existing attendance and dues history stays saved.</span></div>
           </section>
-          <section className="panel export-panel"><div className="panel-heading"><div><span className="section-kicker">COMPANY REPORT</span><h2>Download all website data</h2></div><span className="export-note-icon"><Download size={17} /></span></div><p className="export-description">One Excel workbook with a summary, members, attendance, member dues, other bills/expenses, laptop register, and IT equipment.</p><div className="export-controls"><label className="field"><span>Time period</span><select value={exportRangeType} onChange={(e) => setExportRangeType(e.target.value)}><option value="overall">Overall · all dates</option><option value="month">Choose a month</option><option value="week">Choose a week</option></select></label>{exportRangeType === 'month' && <label className="field"><span>Month</span><input type="month" value={exportMonth} onChange={(e) => setExportMonth(e.target.value)} /></label>}{exportRangeType === 'week' && <label className="field"><span>Any day in the week</span><input type="date" value={exportWeekDate} onChange={(e) => setExportWeekDate(e.target.value)} /></label>}<div className="export-range-caption">Selected: {getReportRange(exportRangeType, exportMonth, exportWeekDate).label}</div><button className="button button-primary" onClick={exportAllData}><Download size={16} /> Download full Excel workbook</button></div><div className="settings-footnote"><CalendarDays size={15} /><span>Month and week selections filter dated attendance, dues, and expense records. Member profiles, the current laptop register, and IT equipment are included as snapshots.</span></div></section>
+          <section className="panel export-panel"><div className="panel-heading"><div><span className="section-kicker">COMPANY REPORT</span><h2>Download all website data</h2></div><span className="export-note-icon"><Download size={17} /></span></div><p className="export-description">One Excel workbook with a summary, members, attendance, member dues, other bills/expenses, demands, laptop register, and IT equipment.</p><div className="export-controls"><label className="field"><span>Time period</span><select value={exportRangeType} onChange={(e) => setExportRangeType(e.target.value)}><option value="overall">Overall · all dates</option><option value="month">Choose a month</option><option value="week">Choose a week</option></select></label>{exportRangeType === 'month' && <label className="field"><span>Month</span><input type="month" value={exportMonth} onChange={(e) => setExportMonth(e.target.value)} /></label>}{exportRangeType === 'week' && <label className="field"><span>Any day in the week</span><input type="date" value={exportWeekDate} onChange={(e) => setExportWeekDate(e.target.value)} /></label>}<div className="export-range-caption">Selected: {getReportRange(exportRangeType, exportMonth, exportWeekDate).label}</div><button className="button button-primary" onClick={exportAllData}><Download size={16} /> Download full Excel workbook</button></div><div className="settings-footnote"><CalendarDays size={15} /><span>Month and week selections filter dated attendance, dues, expenses, and demand requests. Member profiles, the current laptop register, and IT equipment are included as snapshots.</span></div></section>
         </>}
 
         {activeTab === 'laptops' && <>
@@ -568,17 +735,18 @@ function TeamManager({ onSignOut }) {
               const isOut = laptops[user.id] === 'out';
               return <tr key={user.id}><td><span className="person-cell"><Avatar name={user.name} index={i} small /><span><b>{user.name}</b><small>{user.role}</small></span></span></td><td><span className="device-cell"><span className="device-icon"><Laptop size={16} /></span> Laptop</span></td><td>{laptops[`${user.id}:updated`] ? shortDate(laptops[`${user.id}:updated`]) : 'Not updated'}</td><td><button className={`laptop-toggle ${isOut ? 'toggle-out' : 'toggle-in'}`} onClick={() => setLaptops((state) => ({ ...state, [user.id]: isOut ? 'in' : 'out', [`${user.id}:updated`]: today() }))}><i />{isOut ? 'Out' : 'In'}</button></td><td><span className="device-note">Tap status to update</span></td></tr>;
             })}</tbody></table></div> : <EmptyState icon={Laptop} title="Your equipment list is ready" description="Add your team members, then track their laptop status here." action={<button className="button button-primary button-small" onClick={() => openUserModal()}><Plus size={15} /> Add a member</button>} />}
-            {activeUsers.length > 0 && <div className="ledger-footer"><span>{filteredUsers.length} {filteredUsers.length === 1 ? 'team member' : 'team members'}</span><span>Status is stored on this device</span></div>}</section>
+            {activeUsers.length > 0 && <div className="ledger-footer"><span>{filteredUsers.length} {filteredUsers.length === 1 ? 'team member' : 'team members'}</span><span>Status is shared with the workspace</span></div>}</section>
         </>}
       </div>
     </main>
-    {printMode && <PrintSheet activeTab={activeTab} selectedMonth={selectedMonth} users={users} attendance={attendance} dues={dues} expenses={expenses} laptops={laptops} equipment={equipment} />}
+    {printMode && <PrintSheet activeTab={activeTab} selectedMonth={selectedMonth} users={users} attendance={attendance} dues={dues} expenses={expenses} laptops={laptops} equipment={equipment} demands={demands} />}
     {modal === 'user' && <UserModal user={editingUser} onClose={closeModal} onSave={saveUser} />}
     {modal === 'due' && <DueModal users={users} due={editingDue} onClose={closeModal} onSave={saveDue} />}
     {modal === 'expense' && <ExpenseModal expense={editingExpense} onClose={closeModal} onSave={saveExpense} />}
     {modal === 'equipment' && <EquipmentModal item={editingEquipment} onClose={closeModal} onSave={saveEquipment} />}
+    {modal === 'demand' && <DemandModal demand={editingDemand} users={users} onClose={closeModal} onSave={saveDemand} />}
     {notice && <div className="toast"><span><Check size={14} /></span>{notice}</div>}
-    <button className="mobile-add" aria-label={activeTab === 'it-equipment' ? 'Add equipment' : 'Add a team member'} onClick={() => activeTab === 'it-equipment' ? openEquipmentModal() : openUserModal()}><Plus size={22} /></button>
+    <button className="mobile-add" aria-label={activeTab === 'it-equipment' ? 'Add equipment' : activeTab === 'demands' ? 'Add a demand' : 'Add a team member'} onClick={() => activeTab === 'it-equipment' ? openEquipmentModal() : activeTab === 'demands' ? (activeUsers.length ? openDemandModal() : openUserModal()) : openUserModal()}><Plus size={22} /></button>
   </div>;
 }
 
@@ -634,8 +802,8 @@ function MemberAttendance({ users, allUsers, statuses, onSetStatus, emptyAction 
   })}</div>;
 }
 
-function PrintSheet({ activeTab, selectedMonth, users, attendance, dues, expenses, laptops, equipment }) {
-  const headings = { attendance: 'Monthly attendance report', dues: 'Dues and payments summary', expenses: 'Other bills and expenses', laptops: 'Laptop register', 'it-equipment': 'IT equipment register', overview: 'Team overview' };
+function PrintSheet({ activeTab, selectedMonth, users, attendance, dues, expenses, laptops, equipment, demands }) {
+  const headings = { attendance: 'Monthly attendance report', dues: 'Dues and payments summary', expenses: 'Other bills and expenses', laptops: 'Laptop register', 'it-equipment': 'IT equipment register', demands: 'Demand requests', overview: 'Team overview' };
   const monthDays = activeTab === 'attendance' ? Array.from({ length: new Date(Number(selectedMonth.slice(0, 4)), Number(selectedMonth.slice(5, 7)), 0).getDate() }, (_, i) => `${selectedMonth}-${pad(i + 1)}`) : [];
   const userById = Object.fromEntries(users.map((user) => [user.id, user]));
   let columns = [];
@@ -657,12 +825,15 @@ function PrintSheet({ activeTab, selectedMonth, users, attendance, dues, expense
   } else if (activeTab === 'it-equipment') {
     columns = ['Equipment', 'Category', 'Details / model', 'Quantity', 'Status', 'Assigned to', 'Serial / asset tag', 'Notes'];
     rows = equipment.map((item) => [item.name, item.category, item.details || '', item.quantity, item.status === 'in-use' ? 'In use' : 'Available', item.assignedTo || '', item.serial || '', item.notes || '']);
+  } else if (activeTab === 'demands') {
+    columns = ['Request date', 'Team member', 'Demand / item', 'Quantity', 'Details / reason', 'Approval', 'Given'];
+    rows = demands.map((demand) => [shortDate(demand.requestedAt || demand.createdAt), userById[demand.userId]?.name || 'Removed member', demand.title, Number(demand.quantity) || 1, demand.details || '', demand.approvalStatus === 'approved' ? 'Approved' : 'Not approved', demand.fulfillmentStatus === 'given' ? 'Given' : 'Not given']);
   } else {
     columns = ['Team member', 'Role', 'Contact'];
     rows = users.filter((user) => user.active !== false).map((user) => [user.name, user.role, user.contact || '']);
   }
   const companyMembers = users.filter((user) => user.active !== false).length;
-  return <section className="print-sheet"><div className="print-brand">Preciseway Engineering</div><h1>{headings[activeTab]}</h1><p>{activeTab === 'attendance' ? monthLabel(selectedMonth) : `Generated ${shortDate(today())}`}</p><div className="print-summary">{rows.length} {activeTab === 'attendance' ? 'attendance records' : 'records'} · {companyMembers} active {companyMembers === 1 ? 'member' : 'members'}</div><table><thead><tr>{columns.map((column) => <th key={column}>{column}</th>)}</tr></thead><tbody>{rows.length ? rows.map((row, index) => <tr key={index}>{row.map((value, i) => <td key={i}>{value}</td>)}</tr>) : <tr><td colSpan={columns.length}>No records to show.</td></tr>}</tbody></table><footer>Preciseway Engineering · Records saved locally on this device</footer></section>;
+  return <section className="print-sheet"><div className="print-brand">Preciseway Engineering</div><h1>{headings[activeTab]}</h1><p>{activeTab === 'attendance' ? monthLabel(selectedMonth) : `Generated ${shortDate(today())}`}</p><div className="print-summary">{rows.length} {activeTab === 'attendance' ? 'attendance records' : 'records'} · {companyMembers} active {companyMembers === 1 ? 'member' : 'members'}</div><table><thead><tr>{columns.map((column) => <th key={column}>{column}</th>)}</tr></thead><tbody>{rows.length ? rows.map((row, index) => <tr key={index}>{row.map((value, i) => <td key={i}>{value}</td>)}</tr>) : <tr><td colSpan={columns.length}>No records to show.</td></tr>}</tbody></table><footer>Preciseway Engineering · Shared workspace report</footer></section>;
 }
 
 export default App;

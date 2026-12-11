@@ -1,0 +1,16 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isPrecisewayUser() {
+      return request.auth != null
+        && request.auth.token.email == 'basegride@management-cc447.firebaseapp.com';
+    }
+
+    match /workspaces/{workspaceId}/records/{bucket}/items/{recordId} {
+      allow read, write: if workspaceId == 'preciseway-engineering'
+        && bucket in ['members', 'attendance', 'dues', 'laptops', 'expenses', 'equipment', 'demands']
+        && isPrecisewayUser();
+    }
+  }
+}
