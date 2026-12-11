@@ -5,7 +5,7 @@ import { getFirestore } from 'firebase/firestore';
 // Firebase web configuration is public by design. Firestore access is restricted
 // by firestore.rules and Firebase Authentication, not by hiding this config.
 const firebaseConfig = {
-  apiKey: 'AIzaSyCIRXmTb9B9OoorGajCKFMW9ZcYjGO9i5OU',
+  apiKey: 'AIzaSyDlTCaO0no6c_HW6zmeC-SX5rl6ihjyyy8',
   authDomain: 'management-cc447.firebaseapp.com',
   projectId: 'management-cc447',
   storageBucket: 'management-cc447.firebasestorage.app',
