@@ -328,12 +328,19 @@ function SignIn() {
     try {
       await signInWithEmailAndPassword(auth, FIREBASE_LOGIN_EMAIL, password);
     } catch (authError) {
-      if (authError.code === 'auth/operation-not-allowed') {
+      const code = authError?.code || 'auth/unknown';
+      if (code === 'auth/operation-not-allowed') {
         setError('Enable Email/Password in Firebase Authentication and create the Preciseway login account first.');
-      } else if (authError.code === 'auth/network-request-failed') {
+      } else if (code === 'auth/unauthorized-domain') {
+        setError('Add management-seven-orpin.vercel.app in Firebase Authentication → Settings → Authorized domains.');
+      } else if (['auth/invalid-credential', 'auth/wrong-password', 'auth/user-not-found'].includes(code)) {
+        setError('Firebase rejected this login. Check that the Firebase user email is basegride@management-cc447.firebaseapp.com and use the password set for that user.');
+      } else if (code === 'auth/too-many-requests') {
+        setError('Firebase temporarily blocked sign-in attempts. Wait a few minutes, then try again.');
+      } else if (code === 'auth/network-request-failed') {
         setError('Firebase could not be reached. Check your internet connection and try again.');
       } else {
-        setError('Username or password is incorrect, or the Firebase login account has not been created yet.');
+        setError(`Firebase sign-in failed (${code}). Check the Firebase Authentication setup.`);
       }
     } finally {
       setIsSubmitting(false);
