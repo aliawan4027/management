@@ -815,8 +815,8 @@ function TeamManager({ onSignOut }) {
           </div>
           <div className="dashboard-grid">
             <section className="panel attendance-panel"><div className="panel-heading"><div><span className="section-kicker">YOUR TEAM</span><h2>Daily attendance</h2></div><button className="text-button" onClick={() => setActiveTab('attendance')}>View attendance <ArrowRight size={15} /></button></div>
-              <div className="panel-toolbar"><div className="date-control"><button className="mini-icon-button" aria-label="Previous day" onClick={() => changeDate(-1)}><ArrowLeft size={15} /></button><span>{displayDate}</span><button className="mini-icon-button" aria-label="Next day" onClick={() => changeDate(1)}><ArrowRight size={15} /></button></div><button className="button button-soft button-small" onClick={markAllPresent} disabled={!activeUsers.length}><Check size={14} /> Mark all present</button></div>
-              <MemberAttendance users={filteredUsers.slice(0, 6)} allUsers={activeUsers} statuses={dayAttendance} onSetStatus={setStatus} emptyAction={() => openUserModal()} />
+              <div className="panel-toolbar"><div className="date-control"><button className="mini-icon-button" aria-label="Previous day" onClick={() => changeDate(-1)}><ArrowLeft size={15} /></button><span>{displayDate}</span><button className="mini-icon-button" aria-label="Next day" onClick={() => changeDate(1)}><ArrowRight size={15} /></button></div><button className="button button-soft button-small" onClick={markAllPresent} disabled={!activeUsers.length || isAttendanceLocked(selectedDate)}><Check size={14} /> Mark all present</button></div>
+              <MemberAttendance users={filteredUsers.slice(0, 6)} allUsers={activeUsers} statuses={dayAttendance} onSetStatus={setStatus} locked={isAttendanceLocked(selectedDate)} variant="overview" emptyAction={() => openUserModal()} />
               {activeUsers.length > 6 && <button className="table-footer-button" onClick={() => setActiveTab('attendance')}>See all {activeUsers.length} team members <ArrowRight size={14} /></button>}
             </section>
             <section className="panel due-overview-panel"><div className="panel-heading"><div><span className="section-kicker">MONEY TRACKER</span><h2>Outstanding dues</h2></div><button className="round-plus" aria-label="Add due" onClick={() => activeUsers.length ? openDueModal() : openUserModal()}><Plus size={17} /></button></div>
@@ -997,10 +997,10 @@ function CalendarGrid({ selectedMonth, selectedDate, monthDays, users, attendanc
   })}</div></div>;
 }
 
-function MemberAttendance({ users, allUsers, statuses, onSetStatus, locked, emptyAction }) {
+function MemberAttendance({ users, allUsers, statuses, onSetStatus, locked, variant = 'full', emptyAction }) {
   if (!allUsers.length) return <EmptyState icon={Users} title="Start with your team" description="Add your first member to begin recording attendance." action={<button className="button button-primary button-small" onClick={emptyAction}><Plus size={15} /> Add a member</button>} />;
   if (!users.length) return <div className="no-search-results">No team members match that search.</div>;
-  return <div className="attendance-table"><div className="attendance-table-head"><span>TEAM MEMBER</span><span>STATUS</span><span>MARK</span></div>{users.map((user, index) => {
+  return <div className={`attendance-table ${variant === 'overview' ? 'attendance-table-overview' : ''}`}><div className="attendance-table-head"><span>TEAM MEMBER</span><span>STATUS</span><span>MARK</span></div>{users.map((user, index) => {
     const record = attendanceRecord(statuses[user.id]);
     const status = record.status || '';
     const mark = (value) => {
@@ -1010,7 +1010,7 @@ function MemberAttendance({ users, allUsers, statuses, onSetStatus, locked, empt
       if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(entered.trim())) { window.alert('Use 24-hour time, for example 09:15 or 14:30.'); return; }
       onSetStatus(user.id, value, entered.trim());
     };
-    return <div className="attendance-row" key={user.id}><span className="person-cell"><Avatar name={user.name} index={index} small /><span><b>{user.name}</b><small>{user.role}</small></span></span><span className={`attendance-state ${status ? `state-${status.replace(' ', '-')}` : 'state-unmarked'}`}><i />{attendanceStatusLabel(status)}{status === 'very late' && record.arrivalTime ? ` · ${record.arrivalTime}` : ''}</span><span className="attendance-actions">{attendanceStatuses.map((value) => <button key={value} title={`Mark ${attendanceStatusLabel(value)}`} aria-label={`${user.name}: mark ${attendanceStatusLabel(value)}`} disabled={locked} className={`attend-button attend-${value.replace(' ', '-')} ${status === value ? 'attend-selected' : ''}`} onClick={() => mark(value)}><span aria-hidden="true">{attendanceLabels[value]}</span></button>)}</span></div>;
+    return <div className="attendance-row" key={user.id}><span className="person-cell"><Avatar name={user.name} index={index} small /><span><b>{user.name}</b><small>{user.role}</small></span></span><span className={`attendance-state ${status ? `state-${status.replace(' ', '-')}` : 'state-unmarked'}`}><i />{attendanceStatusLabel(status)}{status === 'very late' && record.arrivalTime ? ` · ${record.arrivalTime}` : ''}</span>{variant === 'overview' ? <span className="attendance-actions"><select className="attendance-mark-select" aria-label={`Mark attendance for ${user.name}`} value={status} disabled={locked} onChange={(event) => { if (event.target.value) mark(event.target.value); }}><option value="" disabled>Mark status…</option>{attendanceStatuses.map((value) => <option key={value} value={value}>{attendanceStatusLabel(value)}</option>)}</select></span> : <span className="attendance-actions">{attendanceStatuses.map((value) => <button key={value} title={`Mark ${attendanceStatusLabel(value)}`} aria-label={`${user.name}: mark ${attendanceStatusLabel(value)}`} disabled={locked} className={`attend-button attend-${value.replace(' ', '-')} ${status === value ? 'attend-selected' : ''}`} onClick={() => mark(value)}><span aria-hidden="true">{attendanceLabels[value]}</span></button>)}</span>}</div>;
   })}</div>;
 }
 
