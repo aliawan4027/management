@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft, ArrowRight, ArrowUpRight, Banknote, CalendarDays,
   Boxes, Check, CheckCheck, ChevronDown, CircleHelp, Clock3, CreditCard, ClipboardList,
-  Coffee, Download, Laptop, LayoutDashboard, LogOut, MoreHorizontal, Pencil, Plus, Printer,
+  Coffee, Download, Laptop, LayoutDashboard, LogOut, Menu, MoreHorizontal, Pencil, Plus, Printer,
   Search, Settings2, ShieldCheck, UserRoundPlus, Users, Wallet, X,
 } from 'lucide-react';
 import * as XLSX from 'xlsx-js-style';
@@ -452,10 +452,22 @@ function TeamManager({ onSignOut }) {
   const [printMode, setPrintMode] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
   const [duesMemberFilter, setDuesMemberFilter] = useState('all');
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [exportRangeType, setExportRangeType] = useState('overall');
   const [exportMonth, setExportMonth] = useState(today().slice(0, 7));
   const [exportWeekDate, setExportWeekDate] = useState(today());
   const [notice, setNotice] = useState('');
+  useEffect(() => {
+    if (!mobileMenuOpen) return undefined;
+    const closeOnEscape = (event) => { if (event.key === 'Escape') setMobileMenuOpen(false); };
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    window.addEventListener('keydown', closeOnEscape);
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      window.removeEventListener('keydown', closeOnEscape);
+    };
+  }, [mobileMenuOpen]);
   const activeUsers = useMemo(() => users.filter((user) => user.active !== false), [users]);
   const selectedMonth = selectedDate.slice(0, 7);
   const dayAttendance = attendance[selectedDate] || {};
@@ -787,14 +799,16 @@ function TeamManager({ onSignOut }) {
   ];
   const tabTitles = { overview: 'Overview', attendance: 'Attendance', 'office-cash': 'Office cash', 'off-time': 'Off time & breaks', dues: 'Dues & payments', expenses: 'Other bills / expenses', 'it-equipment': 'IT Equipment', 'office-equipment': 'Office Equipment', demands: 'Demand requests', laptops: 'Laptop register', settings: 'Settings' };
 
-  return <div className="app-shell">
-    <aside className="sidebar">
+  return <div className={`app-shell ${mobileMenuOpen ? 'mobile-menu-active' : ''}`}>
+    {mobileMenuOpen && <button className="mobile-menu-scrim" aria-label="Close navigation menu" onClick={() => setMobileMenuOpen(false)} />}
+    <aside className={`sidebar ${mobileMenuOpen ? 'sidebar-open' : ''}`} id="primary-navigation">
+      <button className="mobile-drawer-close" aria-label="Close navigation menu" onClick={() => setMobileMenuOpen(false)}><X size={19} /></button>
       <div className="brand"><img className="brand-logo" src={companyLogo} alt="BaseGrid" /></div>
       <div className="workspace-select"><span className="workspace-avatar">BG</span><span className="workspace-copy"><b>BaseGrid</b><small>Company workspace</small></span><ChevronDown size={15} className="muted-icon" /></div>
       <div className="side-label">WORKSPACE</div>
       <nav className="side-nav" aria-label="Main navigation">{navItems.map((item) => {
         const Icon = item.icon;
-        return <button key={item.id} onClick={() => { setActiveTab(item.id); setSearchTerm(''); }} className={`nav-item ${activeTab === item.id ? 'nav-active' : ''}`}><Icon size={18} strokeWidth={1.8} /><span>{item.label}</span>{item.badge && <span className="nav-badge">{item.badge}</span>}</button>;
+        return <button key={item.id} onClick={() => { setActiveTab(item.id); setSearchTerm(''); setMobileMenuOpen(false); }} className={`nav-item ${activeTab === item.id ? 'nav-active' : ''}`}><Icon size={18} strokeWidth={1.8} /><span>{item.label}</span>{item.badge && <span className="nav-badge">{item.badge}</span>}</button>;
       })}</nav>
       <div className="side-divider" />
       <div className="sidebar-spacer" />
@@ -803,7 +817,7 @@ function TeamManager({ onSignOut }) {
     </aside>
 
     <main className="main-area">
-      <header className="topbar"><div className="breadcrumb"><span>BaseGrid</span><span className="crumb-slash">/</span><b>{tabTitles[activeTab]}</b></div><div className="topbar-right"><span className={`today-chip ${syncStatuses.includes('error') ? 'sync-error' : ''}`} title={syncIssue || 'Your records are shared with the workspace'}><span className="live-dot" /> {syncLabel}</span><button className="help-button" onClick={() => notify('Tip: export your records regularly to keep a backup')}><CircleHelp size={17} /><span>Help</span></button><button className="profile-avatar top-profile sign-out-button" title="Sign out" aria-label="Sign out" onClick={onSignOut}><LogOut size={14} /></button></div></header>
+      <header className="topbar"><button className="mobile-menu-toggle" aria-label={mobileMenuOpen ? 'Close navigation menu' : 'Open navigation menu'} aria-expanded={mobileMenuOpen} aria-controls="primary-navigation" onClick={() => setMobileMenuOpen((open) => !open)}>{mobileMenuOpen ? <X size={20} /> : <Menu size={21} />}</button><div className="breadcrumb"><span>BaseGrid</span><span className="crumb-slash">/</span><b>{tabTitles[activeTab]}</b></div><div className="topbar-right"><span className={`today-chip ${syncStatuses.includes('error') ? 'sync-error' : ''}`} title={syncIssue || 'Your records are shared with the workspace'}><span className="live-dot" /> {syncLabel}</span><button className="help-button" onClick={() => notify('Tip: export your records regularly to keep a backup')}><CircleHelp size={17} /><span>Help</span></button><button className="profile-avatar top-profile sign-out-button" title="Sign out" aria-label="Sign out" onClick={onSignOut}><LogOut size={14} /></button></div></header>
       <div className="page-content">
         {activeTab === 'overview' && <>
           <div className="welcome-row"><div><div className="eyebrow">{new Date().toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' }).toUpperCase()}</div><h1>BaseGrid at a glance.</h1><p className="page-subtitle">Attendance, member dues, and laptop tracking for your team.</p></div><button className="button button-primary" onClick={() => openUserModal()}><UserRoundPlus size={17} /> Add a member</button></div>
