@@ -17,7 +17,7 @@ service cloud.firestore {
       return timestamp.date(int(parts[0]), int(parts[1]), int(parts[2]));
     }
 
-    function attendanceIsInCurrentWeek(data) {
+    function dateIsInCurrentWeek(data) {
       let localNow = request.time + duration.value(5, 'h');
       let monday = localNow.date() - duration.value((localNow.dayOfWeek() + 5) % 7, 'd');
       let date = attendanceDate(data);
@@ -28,6 +28,10 @@ service cloud.firestore {
       return data.date is string && data.userId is string;
     }
 
+    function isOffTimeRecord(data) {
+      return data.date is string && data.userId is string;
+    }
+
     match /workspaces/{workspaceId}/records/{bucket}/items/{recordId} {
       function canAccessWorkspace() {
         return workspaceId == 'preciseway-engineering'
@@ -35,25 +39,31 @@ service cloud.firestore {
         && isBaseGridUser();
       }
 
-      allow read: if canAccessWorkspace()
-        || (workspaceId == 'preciseway-engineering'
-          && bucket in ['office-cash', 'off-time']
-          && isBaseGridUser());
+      allow read: if canAccessWorkspace();
 
       allow create: if (canAccessWorkspace()
-          && (bucket != 'attendance' || (isAttendanceRecord(request.resource.data) && hasValidAttendanceDate(request.resource.data))))
-        || (workspaceId == 'preciseway-engineering'
-          && bucket in ['office-cash', 'off-time']
-          && isBaseGridUser());
+          && (bucket != 'attendance' || (isAttendanceRecord(request.resource.data) && hasValidAttendanceDate(request.resource.data)))
+          // Allow well-formed creates from first-login local-data migration, including older dates.
+          // The app prevents new entries on closed weeks; updates/deletes below enforce the lock.
+          && (bucket != 'off-time' || (isOffTimeRecord(request.resource.data)
+            && hasValidAttendanceDate(request.resource.data))));
 
       allow update, delete: if canAccessWorkspace()
         && bucket != 'office-cash'
         && (bucket != 'attendance'
           || (isAttendanceRecord(resource.data)
             && hasValidAttendanceDate(resource.data)
-            && attendanceIsInCurrentWeek(resource.data)
+            && dateIsInCurrentWeek(resource.data)
             && (request.method == 'delete'
               || (isAttendanceRecord(request.resource.data)
+                && request.resource.data.date == resource.data.date
+                && request.resource.data.userId == resource.data.userId))))
+        && (bucket != 'off-time'
+          || (isOffTimeRecord(resource.data)
+            && hasValidAttendanceDate(resource.data)
+            && dateIsInCurrentWeek(resource.data)
+            && (request.method == 'delete'
+              || (isOffTimeRecord(request.resource.data)
                 && request.resource.data.date == resource.data.date
                 && request.resource.data.userId == resource.data.userId))));
     }
