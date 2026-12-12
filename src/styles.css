@@ -134,8 +134,8 @@ h1 { margin-bottom: 7px; color: #252e27; font-size: clamp(23px, 2.2vw, 29px); fo
 .state-present i { background: #70a271; }
 .state-absent { color: #bb6964; }
 .state-absent i { background: #d28c86; }
-.state-late { color: #a47e42; }
-.state-late i { background: #cba04f; }
+.state-leave { color: #a47e42; }
+.state-leave i { background: #cba04f; }
 .state-very-late { color: #b0604d; }
 .state-very-late i { background: #c77962; }
 .attendance-actions { display: flex; justify-content: flex-end; gap: 4px; }
@@ -143,7 +143,8 @@ h1 { margin-bottom: 7px; color: #252e27; font-size: clamp(23px, 2.2vw, 29px); fo
 .attend-very-late { width: 29px; }
 .attend-present:hover, .attend-present.attend-selected { border-color: #c7dec8; background: #eef6ee; color: #55835a; }
 .attend-absent:hover, .attend-absent.attend-selected { border-color: #eed3d0; background: #fcf1f0; color: #b36963; }
-.attend-late:hover, .attend-late.attend-selected { border-color: #eadbbd; background: #fbf6e9; color: #9e793b; }
+.attend-leave { width: 29px; }
+.attend-leave:hover, .attend-leave.attend-selected { border-color: #eadbbd; background: #fbf6e9; color: #9e793b; }
 .attend-very-late:hover, .attend-very-late.attend-selected { border-color: #efd0c7; background: #fcf0ed; color: #b05e4b; }
 .table-footer-button { display: flex; width: 100%; align-items: center; justify-content: center; gap: 6px; margin-top: 6px; padding: 9px 0 0; border: 0; border-top: 1px solid #f0f2ee; background: transparent; color: #6d856d; font-size: 10px; font-weight: 600; }
 .round-plus { display: grid; width: 29px; height: 29px; place-items: center; border: 1px solid #e6ebe4; border-radius: 8px; background: #fafbf9; color: #638064; }
@@ -528,6 +529,102 @@ tr:last-child td { border-bottom: 0; }
 .signin-local-note { display: flex; align-items: center; gap: 8px; margin-top: 26px; padding-top: 18px; border-top: 1px solid #edf0eb; color: #879286; font-size: 12px; }
 .signin-local-note svg { flex: 0 0 auto; color: #658269; }
 .signin-footer { display: flex; align-items: center; justify-content: center; gap: 10px; margin-top: 17px; color: #8e988d; font-size: 11px; }
+
+.attendance-lock-note { margin: 8px 0 12px; padding: 9px 12px; border: 1px solid #f0e7d5; border-radius: 8px; background: #fbf8f0; color: #8a754c; }
+.attendance-arrivals, .off-time-breaks { min-width: 180px; white-space: normal; line-height: 1.6; }
+.off-time-date { min-width: 190px; }
+.break-editor-heading { display: flex; align-items: center; justify-content: space-between; padding-top: 3px; color: #4d574e; }
+.break-editor-row { grid-template-columns: 1fr 1fr auto; align-items: end; }
+.break-editor-row .row-menu { width: 34px; height: 38px; margin-bottom: 1px; }
+.form-hint { margin: -3px 0 2px; color: #929a91; font-size: 12px; }
+.attend-button { width: 24px; }
+.attend-leave, .attend-very-late { width: 28px; }
+.attendance-actions { gap: 2px; }
+
+/* Raise small interface text so tables, controls, and navigation are easier to read. */
+.app-shell .side-label,
+.app-shell .section-kicker,
+.app-shell .eyebrow,
+.app-shell .breadcrumb,
+.app-shell .today-chip,
+.app-shell .help-button,
+.app-shell .nav-item,
+.app-shell .nav-badge,
+.app-shell .storage-card b,
+.app-shell .storage-card p,
+.app-shell .workspace-copy b,
+.app-shell .workspace-copy small,
+.app-shell .profile-copy b,
+.app-shell .profile-copy small,
+.app-shell .page-subtitle,
+.app-shell .button,
+.app-shell .button-small,
+.app-shell .stat-action,
+.app-shell .delta-pill,
+.app-shell .stat-label,
+.app-shell .stat-note,
+.app-shell .panel-heading h2,
+.app-shell .text-button,
+.app-shell .date-control,
+.app-shell .attendance-table-head,
+.app-shell .person-cell b,
+.app-shell .person-cell small,
+.app-shell .attendance-state,
+.app-shell .attend-button,
+.app-shell .due-person b,
+.app-shell .due-person small,
+.app-shell .due-amount,
+.app-shell .quick-heading p,
+.app-shell .quick-card b,
+.app-shell .quick-card small,
+.app-shell .page-footer,
+.app-shell .attendance-summary-main b,
+.app-shell .attendance-summary-main small,
+.app-shell .summary-stat small,
+.app-shell .month-picker input,
+.app-shell .weekday-row,
+.app-shell .day-cell,
+.app-shell .calendar-legend,
+.app-shell .export-note b,
+.app-shell .export-note p,
+.app-shell .ledger-footer,
+.app-shell .search-box input,
+.app-shell .member-filter select,
+.app-shell th,
+.app-shell td,
+.app-shell .field,
+.app-shell .field input,
+.app-shell .field select,
+.app-shell .empty-state p,
+.app-shell .table-footer-button { font-size: max(12px, 1.1em); }
+
+@media (max-width: 680px) {
+  .app-shell .side-label,
+  .app-shell .section-kicker,
+  .app-shell .eyebrow,
+  .app-shell .breadcrumb,
+  .app-shell .today-chip,
+  .app-shell .nav-item,
+  .app-shell .button,
+  .app-shell .stat-action,
+  .app-shell .delta-pill,
+  .app-shell .stat-label,
+  .app-shell .stat-note,
+  .app-shell .attendance-table-head,
+  .app-shell .person-cell b,
+  .app-shell .person-cell small,
+  .app-shell .attendance-state,
+  .app-shell .attend-button,
+  .app-shell .quick-card b,
+  .app-shell .quick-card small,
+  .app-shell .ledger-footer,
+  .app-shell th,
+  .app-shell td,
+  .app-shell .field,
+  .app-shell .field input,
+  .app-shell .field select { font-size: max(11px, 1.05em); }
+  .break-editor-row { grid-template-columns: 1fr 1fr auto; }
+}
 .signin-footer i { width: 4px; height: 4px; border-radius: 50%; background: #a4b1a1; }
 
 @media (max-width: 880px) {

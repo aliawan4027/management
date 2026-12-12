@@ -2,15 +2,60 @@ rules_version = '2';
 
 service cloud.firestore {
   match /databases/{database}/documents {
-    function isPrecisewayUser() {
+    function isBaseGridUser() {
       return request.auth != null
         && request.auth.token.email == 'basegride@management-cc447.firebaseapp.com';
     }
 
+    function hasValidAttendanceDate(data) {
+      return data.date is string
+        && data.date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
+    }
+
+    function attendanceDate(data) {
+      let parts = data.date.split('-');
+      return timestamp.date(int(parts[0]), int(parts[1]), int(parts[2]));
+    }
+
+    function attendanceIsInCurrentWeek(data) {
+      let localNow = request.time + duration.value(5, 'h');
+      let monday = localNow.date() - duration.value((localNow.dayOfWeek() + 5) % 7, 'd');
+      let date = attendanceDate(data);
+      return date >= monday && date < monday + duration.value(7, 'd');
+    }
+
+    function isAttendanceRecord(data) {
+      return data.date is string && data.userId is string;
+    }
+
     match /workspaces/{workspaceId}/records/{bucket}/items/{recordId} {
-      allow read, write: if workspaceId == 'preciseway-engineering'
-        && bucket in ['members', 'attendance', 'dues', 'laptops', 'expenses', 'equipment', 'demands']
-        && isPrecisewayUser();
+      function canAccessWorkspace() {
+        return workspaceId == 'preciseway-engineering'
+        && bucket in ['members', 'attendance', 'dues', 'laptops', 'expenses', 'equipment', 'demands', 'office-cash', 'off-time']
+        && isBaseGridUser();
+      }
+
+      allow read: if canAccessWorkspace()
+        || (workspaceId == 'preciseway-engineering'
+          && bucket in ['office-cash', 'off-time']
+          && isBaseGridUser());
+
+      allow create: if (canAccessWorkspace()
+          && (bucket != 'attendance' || (isAttendanceRecord(request.resource.data) && hasValidAttendanceDate(request.resource.data))))
+        || (workspaceId == 'preciseway-engineering'
+          && bucket in ['office-cash', 'off-time']
+          && isBaseGridUser());
+
+      allow update, delete: if canAccessWorkspace()
+        && bucket != 'office-cash'
+        && (bucket != 'attendance'
+          || (isAttendanceRecord(resource.data)
+            && hasValidAttendanceDate(resource.data)
+            && attendanceIsInCurrentWeek(resource.data)
+            && (request.method == 'delete'
+              || (isAttendanceRecord(request.resource.data)
+                && request.resource.data.date == resource.data.date
+                && request.resource.data.userId == resource.data.userId))));
     }
   }
 }

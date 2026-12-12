@@ -16,13 +16,20 @@ const collectionNames = {
   expenses: 'expenses',
   equipment: 'equipment',
   demands: 'demands',
+  cashLedger: 'office-cash',
+  offTime: 'off-time',
 };
+
+function normalizeAttendanceRecord(value) {
+  const record = typeof value === 'string' ? { status: value } : (value || {});
+  return { ...record, status: record.status === 'late' ? 'leave' : record.status };
+}
 
 function recordsFor(bucket, value) {
   if (bucket === 'attendance') {
     return Object.entries(value || {}).flatMap(([date, day]) => Object.entries(day || {})
-      .filter(([, status]) => Boolean(status))
-      .map(([userId, status]) => ({ id: `${date}__${userId}`, data: { date, userId, status } })));
+      .filter(([, record]) => Boolean(record))
+      .map(([userId, record]) => ({ id: `${date}__${userId}`, data: { date, userId, ...normalizeAttendanceRecord(record) } })));
   }
 
   if (bucket === 'laptops') {
@@ -44,7 +51,7 @@ function valueFromRecords(bucket, records) {
     return records.reduce((value, record) => {
       if (!record.date || !record.userId || !record.status) return value;
       value[record.date] ||= {};
-      value[record.date][record.userId] = record.status;
+      value[record.date][record.userId] = normalizeAttendanceRecord(record);
       return value;
     }, {});
   }

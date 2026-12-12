@@ -2,12 +2,12 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft, ArrowRight, ArrowUpRight, Banknote, CalendarDays,
   Boxes, Check, CheckCheck, ChevronDown, CircleHelp, Clock3, CreditCard, ClipboardList,
-  Download, Laptop, LayoutDashboard, LogOut, MoreHorizontal, Pencil, Plus, Printer,
+  Coffee, Download, Laptop, LayoutDashboard, LogOut, MoreHorizontal, Pencil, Plus, Printer,
   Search, Settings2, ShieldCheck, UserRoundPlus, Users, Wallet, X,
 } from 'lucide-react';
 import * as XLSX from 'xlsx-js-style';
 import { onAuthStateChanged, signInWithEmailAndPassword, signOut as firebaseSignOut } from 'firebase/auth';
-import companyLogo from './PW Logo with Borders Dark.jpg';
+import companyLogo from './basegrid_logo_fun_banner.png';
 import { auth, FIREBASE_LOGIN_EMAIL } from './firebase.js';
 import { mergeLocalRecords, subscribeToBucket, unpackBucket, writeBucketDiff } from './firebaseStore.js';
 
@@ -21,6 +21,8 @@ const STORE = {
   expenses: 'preciseway.expenses.v1',
   equipment: 'preciseway.it-equipment.v1',
   demands: 'preciseway.demands.v1',
+  cashLedger: 'basegrid.office-cash.v1',
+  offTime: 'basegrid.off-time.v1',
 };
 
 function readStore(key, fallback) {
@@ -113,7 +115,16 @@ const monthLabel = (value) => new Date(`${value}-02T12:00:00`).toLocaleDateStrin
 const money = (amount) => new Intl.NumberFormat('en-PK', { style: 'currency', currency: 'PKR', maximumFractionDigits: 2 }).format(Number(amount) || 0);
 const initials = (name = '') => name.trim().split(/\s+/).slice(0, 2).map((part) => part[0]?.toUpperCase()).join('') || '?';
 const palette = ['lavender', 'peach', 'mint', 'blue', 'rose', 'yellow'];
-const attendanceLabels = { present: 'P', absent: 'A', late: 'L', 'very late': 'VL' };
+const attendanceLabels = { present: 'P', absent: 'A', leave: 'LV', 'very late': 'VL' };
+const attendanceRecord = (value) => typeof value === 'string' ? { status: value === 'late' ? 'leave' : value } : { ...(value || {}), status: value?.status === 'late' ? 'leave' : value?.status };
+const attendanceStatus = (value) => attendanceRecord(value).status;
+const attendanceArrival = (value) => attendanceRecord(value).arrivalTime || '';
+const weekStartDate = (dateValue = today()) => {
+  const date = new Date(`${dateValue}T12:00:00`);
+  date.setDate(date.getDate() - ((date.getDay() + 6) % 7));
+  return dateKey(date);
+};
+const isAttendanceLocked = (dateValue) => Boolean(dateValue) && dateValue < weekStartDate();
 const equipmentCategories = ['Wires & cables', 'Laptop', 'LCD / Monitor', 'TV', 'Keyboard', 'Mouse', 'Mouse pad / mat', 'Laptop stand', 'Laptop bag', 'Mobile phone', 'Adapter / charger', 'Headset', 'Printer', 'Router', 'Other'];
 
 function downloadWorkbook(filename, sheets) {
@@ -302,6 +313,46 @@ function DemandModal({ demand, users, onClose, onSave }) {
   </Modal>;
 }
 
+function CashEntryModal({ initialType = 'addition', openingExists, onClose, onSave }) {
+  const [type, setType] = useState(initialType);
+  const [amount, setAmount] = useState('');
+  const [reason, setReason] = useState('');
+  const [date, setDate] = useState(today());
+  const submit = (event) => {
+    event.preventDefault();
+    if (Number(amount) <= 0 || !reason.trim() || (type === 'opening' && openingExists)) return;
+    onSave({ id: crypto.randomUUID(), type, amount: Number(amount), reason: reason.trim(), date, createdAt: new Date().toISOString() });
+  };
+  return <Modal title={type === 'opening' ? 'Set opening cash balance' : 'Add office cash record'} subtitle={type === 'opening' ? 'Enter the amount currently held before tracking later transactions.' : 'Record money received or spent and why it changed.'} onClose={onClose}>
+    <form onSubmit={submit} className="form-stack">
+      <label className="field"><span>Transaction type</span><select value={type} onChange={(event) => setType(event.target.value)}><option value="addition">Addition · cash received</option><option value="deduction">Deduction · cash spent</option>{!openingExists && <option value="opening">Opening balance</option>}</select></label>
+      <div className="form-grid"><label className="field"><span>Amount (PKR) <b>*</b></span><div className="input-prefix"><span>Rs</span><input type="number" min="0.01" step="0.01" autoFocus value={amount} onChange={(event) => setAmount(event.target.value)} placeholder="0.00" required /></div></label><label className="field"><span>Date</span><input type="date" value={date} onChange={(event) => setDate(event.target.value)} required /></label></div>
+      <label className="field"><span>Reason / details <b>*</b></span><input value={reason} onChange={(event) => setReason(event.target.value)} placeholder="e.g. Cash given for workshop supplies" required /></label>
+      <div className="modal-actions"><button className="button button-quiet" type="button" onClick={onClose}>Cancel</button><button className="button button-primary" type="submit"><Plus size={15} /> Save cash record</button></div>
+    </form>
+  </Modal>;
+}
+
+function OffTimeModal({ user, date, record, onClose, onSave }) {
+  const [departureTime, setDepartureTime] = useState(record?.departureTime || '');
+  const [breaks, setBreaks] = useState(record?.breaks || []);
+  const updateBreak = (index, field, value) => setBreaks((current) => current.map((item, i) => i === index ? { ...item, [field]: value } : item));
+  const submit = (event) => {
+    event.preventDefault();
+    if (!departureTime && !breaks.length) return;
+    if (breaks.some((item) => !item.start || !item.end || item.end < item.start)) { window.alert('Enter a valid start and end time for every break.'); return; }
+    onSave({ id: `${date}__${user.id}`, date, userId: user.id, departureTime, breaks, updatedAt: new Date().toISOString() });
+  };
+  return <Modal title={`${user.name} · departure & breaks`} subtitle={shortDate(date, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })} onClose={onClose}>
+    <form onSubmit={submit} className="form-stack"><label className="field"><span>Departure time</span><input type="time" value={departureTime} onChange={(event) => setDepartureTime(event.target.value)} /></label>
+      <div className="break-editor-heading"><b>Breaks</b><button className="button button-quiet button-small" type="button" onClick={() => setBreaks((current) => [...current, { start: '', end: '' }])}><Plus size={13} /> Add break</button></div>
+      {breaks.map((item, index) => <div className="form-grid break-editor-row" key={index}><label className="field"><span>Start</span><input type="time" value={item.start || ''} onChange={(event) => updateBreak(index, 'start', event.target.value)} required /></label><label className="field"><span>End</span><input type="time" value={item.end || ''} onChange={(event) => updateBreak(index, 'end', event.target.value)} required /></label><button className="row-menu" type="button" aria-label="Remove break" onClick={() => setBreaks((current) => current.filter((_, i) => i !== index))}><X size={15} /></button></div>)}
+      {!breaks.length && <p className="form-hint">No breaks added. Add one to record its start and end time.</p>}
+      <div className="modal-actions"><button className="button button-quiet" type="button" onClick={onClose}>Cancel</button><button className="button button-primary" type="submit"><Check size={15} /> Save timings</button></div>
+    </form>
+  </Modal>;
+}
+
 function Modal({ title, subtitle, onClose, children }) {
   useEffect(() => {
     const closeOnEscape = (event) => { if (event.key === 'Escape') onClose(); };
@@ -330,7 +381,7 @@ function SignIn() {
     } catch (authError) {
       const code = authError?.code || 'auth/unknown';
       if (code === 'auth/operation-not-allowed') {
-        setError('Enable Email/Password in Firebase Authentication and create the Preciseway login account first.');
+        setError('Enable Email/Password in Firebase Authentication and create the BaseGrid login account first.');
       } else if (code === 'auth/unauthorized-domain') {
         setError('Add management-seven-orpin.vercel.app in Firebase Authentication → Settings → Authorized domains.');
       } else if (['auth/invalid-credential', 'auth/wrong-password', 'auth/user-not-found'].includes(code)) {
@@ -348,10 +399,10 @@ function SignIn() {
   };
   return <main className="signin-page">
     <section className="signin-card">
-      <div className="signin-brand"><img src={companyLogo} alt="Preciseway Engineering logo" /><div className="signin-brand-copy"><span>PRECISION IN EVERY DETAIL</span><b>Preciseway Engineering</b><small>Team management workspace</small></div></div>
+      <div className="signin-brand"><img src={companyLogo} alt="BaseGrid logo" /><div className="signin-brand-copy"><span>TEAM MANAGEMENT</span><b>BaseGrid</b><small>Team management workspace</small></div></div>
       <div className="signin-form-side"><div className="signin-heading"><span className="section-kicker">COMPANY WORKSPACE</span><h1>Welcome back</h1><p>Sign in to continue to your team dashboard.</p></div><form className="form-stack signin-form" onSubmit={submit}><label className="field"><span>Username</span><input autoComplete="username" autoFocus value={username} onChange={(event) => { setUsername(event.target.value); setError(''); }} placeholder="Enter your username" required /></label><label className="field"><span>Password</span><input type="password" autoComplete="current-password" value={password} onChange={(event) => { setPassword(event.target.value); setError(''); }} placeholder="Enter your password" required /></label>{error && <p className="signin-error" role="alert">{error}</p>}<button className="button button-primary signin-submit" type="submit" disabled={isSubmitting}>{isSubmitting ? 'Signing in…' : 'Sign in'} <ArrowRight size={16} /></button></form><div className="signin-local-note"><ShieldCheck size={15} /><span>Records sync across signed-in devices.</span></div></div>
     </section>
-    <footer className="signin-footer">Preciseway Engineering <i /> Secure team access</footer>
+    <footer className="signin-footer">BaseGrid <i /> Secure team access</footer>
   </main>;
 }
 
@@ -362,7 +413,7 @@ function App() {
     setUser(nextUser?.email?.toLowerCase() === FIREBASE_LOGIN_EMAIL ? nextUser : null);
     setAuthReady(true);
   }), []);
-  if (!authReady) return <main className="signin-page"><section className="signin-loading">Connecting to Preciseway workspace…</section></main>;
+  if (!authReady) return <main className="signin-page"><section className="signin-loading">Connecting to BaseGrid workspace…</section></main>;
   return user ? <TeamManager onSignOut={() => firebaseSignOut(auth)} /> : <SignIn />;
 }
 
@@ -374,14 +425,18 @@ function TeamManager({ onSignOut }) {
   const [expenses, setExpenses, expensesSync, expensesError] = useFirebaseState('expenses', STORE.expenses, []);
   const [equipment, setEquipment, equipmentSync, equipmentError] = useFirebaseState('equipment', STORE.equipment, []);
   const [demands, setDemands, demandsSync, demandsError] = useFirebaseState('demands', STORE.demands, []);
+  const [cashEntries, setCashEntries, cashSync, cashError] = useFirebaseState('cashLedger', STORE.cashLedger, []);
+  const [offTimes, setOffTimes, offTimeSync, offTimeError] = useFirebaseState('offTime', STORE.offTime, []);
   const [activeTab, setActiveTab] = useState('overview');
   const [selectedDate, setSelectedDate] = useState(today());
+  const [offTimeDate, setOffTimeDate] = useState(today());
   const [modal, setModal] = useState(null);
   const [editingUser, setEditingUser] = useState(null);
   const [editingDue, setEditingDue] = useState(null);
   const [editingExpense, setEditingExpense] = useState(null);
   const [editingEquipment, setEditingEquipment] = useState(null);
   const [editingDemand, setEditingDemand] = useState(null);
+  const [editingOffTime, setEditingOffTime] = useState(null);
   const [printMode, setPrintMode] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
   const [duesMemberFilter, setDuesMemberFilter] = useState('all');
@@ -395,8 +450,8 @@ function TeamManager({ onSignOut }) {
   const todayAttendance = attendance[today()] || {};
   const outstanding = dues.filter((due) => due.status === 'unpaid');
   const outstandingTotal = outstanding.reduce((sum, due) => sum + Number(due.amount), 0);
-  const presentCount = activeUsers.filter((user) => dayAttendance[user.id] === 'present').length;
-  const presentTodayCount = activeUsers.filter((user) => todayAttendance[user.id] === 'present').length;
+  const presentCount = activeUsers.filter((user) => attendanceStatus(dayAttendance[user.id]) === 'present').length;
+  const presentTodayCount = activeUsers.filter((user) => attendanceStatus(todayAttendance[user.id]) === 'present').length;
   const outCount = activeUsers.filter((user) => laptops[user.id] === 'out').length;
   const expenseTotal = expenses.reduce((sum, expense) => sum + Number(expense.amount), 0);
   const equipmentTotal = equipment.reduce((sum, item) => sum + Number(item.quantity || 0), 0);
@@ -416,12 +471,16 @@ function TeamManager({ onSignOut }) {
   const scopedMembersWithDues = new Set(scopedOutstanding.map((due) => due.userId)).size;
   const visibleDues = scopedDues.filter((due) => (users.find((user) => user.id === due.userId)?.name || '').toLowerCase().includes(searchTerm.toLowerCase()));
   const selectedDuesPerson = users.find((user) => user.id === effectiveDuesMember);
-  const syncStatuses = [usersSync, attendanceSync, duesSync, laptopsSync, expensesSync, equipmentSync, demandsSync];
-  const syncIssue = usersError || attendanceError || duesError || laptopsError || expensesError || equipmentError || demandsError;
+  const cashBalance = cashEntries.reduce((total, item) => total + (item.type === 'deduction' ? -1 : 1) * Number(item.amount || 0), 0);
+  const cashAdded = cashEntries.filter((item) => item.type !== 'deduction').reduce((total, item) => total + Number(item.amount || 0), 0);
+  const cashDeducted = cashEntries.filter((item) => item.type === 'deduction').reduce((total, item) => total + Number(item.amount || 0), 0);
+  const selectedDayOffTimes = offTimes.filter((item) => item.date === offTimeDate).sort((a, b) => (a.userId || '').localeCompare(b.userId || ''));
+  const syncStatuses = [usersSync, attendanceSync, duesSync, laptopsSync, expensesSync, equipmentSync, demandsSync, cashSync, offTimeSync];
+  const syncIssue = usersError || attendanceError || duesError || laptopsError || expensesError || equipmentError || demandsError || cashError || offTimeError;
   const syncLabel = syncStatuses.includes('error') ? 'Sync needs attention' : syncStatuses.includes('connecting') ? 'Connecting to cloud' : syncStatuses.includes('syncing') ? 'Syncing changes' : 'Changes synced';
 
   useEffect(() => {
-    const finishPrint = () => { setPrintMode(false); document.title = 'Preciseway Engineering — Team Manager'; };
+    const finishPrint = () => { setPrintMode(false); document.title = 'BaseGrid — Team Manager'; };
     window.addEventListener('afterprint', finishPrint);
     return () => window.removeEventListener('afterprint', finishPrint);
   }, []);
@@ -433,10 +492,12 @@ function TeamManager({ onSignOut }) {
   const notify = (message) => { setNotice(message); window.setTimeout(() => setNotice(''), 2700); };
   const openUserModal = (user = null) => { setEditingUser(user); setEditingDemand(null); setEditingDue(null); setEditingExpense(null); setEditingEquipment(null); setModal('user'); };
   const openDueModal = (due = null) => { setEditingDue(due); setEditingUser(null); setEditingExpense(null); setEditingEquipment(null); setEditingDemand(null); setModal('due'); };
-  const closeModal = () => { setModal(null); setEditingUser(null); setEditingDue(null); setEditingExpense(null); setEditingEquipment(null); setEditingDemand(null); };
+  const closeModal = () => { setModal(null); setEditingUser(null); setEditingDue(null); setEditingExpense(null); setEditingEquipment(null); setEditingDemand(null); setEditingOffTime(null); };
   const openExpenseModal = (expense = null) => { setEditingExpense(expense); setEditingUser(null); setEditingDue(null); setEditingEquipment(null); setEditingDemand(null); setModal('expense'); };
   const openEquipmentModal = (item = null) => { setEditingEquipment(item); setEditingUser(null); setEditingDue(null); setEditingExpense(null); setEditingDemand(null); setModal('equipment'); };
   const openDemandModal = (demand = null) => { setEditingDemand(demand); setEditingUser(null); setEditingDue(null); setEditingExpense(null); setEditingEquipment(null); setModal('demand'); };
+  const openCashModal = () => { setEditingUser(null); setEditingDue(null); setEditingExpense(null); setEditingEquipment(null); setEditingDemand(null); setModal('cash'); };
+  const openOffTimeModal = (user, record = null) => { setEditingOffTime({ user, record }); setModal('offTime'); };
   const saveUser = (user) => {
     const isUpdate = users.some((current) => current.id === user.id);
     setUsers((current) => isUpdate ? current.map((person) => person.id === user.id ? user : person) : [...current, user]);
@@ -462,6 +523,18 @@ function TeamManager({ onSignOut }) {
     setDemands((current) => isUpdate ? current.map((item) => item.id === demand.id ? demand : item) : [demand, ...current]);
     closeModal(); notify(isUpdate ? 'Demand details updated' : 'Demand added');
   };
+  const saveCashEntry = (entry) => {
+    if (entry.type === 'opening' && cashEntries.some((item) => item.type === 'opening')) { notify('Opening balance has already been recorded.'); return; }
+    if (entry.type === 'deduction' && Number(entry.amount) > cashBalance) { notify('Deduction cannot be greater than the current cash balance.'); return; }
+    setCashEntries((current) => [entry, ...current]);
+    closeModal(); notify('Office cash record added');
+  };
+  const saveOffTime = (record) => {
+    setOffTimes((current) => current.some((item) => item.id === record.id)
+      ? current.map((item) => item.id === record.id ? record : item)
+      : [record, ...current]);
+    setEditingOffTime(null); closeModal(); notify('Departure and break times saved');
+  };
   const updateDemandStatus = (demand, field, value) => {
     setDemands((current) => current.map((item) => item.id === demand.id ? { ...item, [field]: value, updatedAt: today() } : item));
     notify(field === 'approvalStatus' ? `Demand marked ${value === 'approved' ? 'approved' : 'not approved'}` : `Demand marked ${value === 'given' ? 'given' : 'not given'}`);
@@ -483,9 +556,13 @@ function TeamManager({ onSignOut }) {
     setUsers((current) => current.map((person) => person.id === user.id ? { ...person, active: false, leftAt: today() } : person));
     notify(`${user.name} removed from the active team`);
   };
-  const setStatus = (userId, status) => setAttendance((current) => ({ ...current, [selectedDate]: { ...(current[selectedDate] || {}), [userId]: status } }));
+  const setStatus = (userId, status, arrivalTime = '') => {
+    if (isAttendanceLocked(selectedDate)) { notify('This week is closed. Attendance can no longer be changed.'); return; }
+    setAttendance((current) => ({ ...current, [selectedDate]: { ...(current[selectedDate] || {}), [userId]: { status, arrivalTime: status === 'very late' ? arrivalTime : '' } } }));
+  };
   const markAllPresent = () => {
-    setAttendance((current) => ({ ...current, [selectedDate]: { ...(current[selectedDate] || {}), ...Object.fromEntries(activeUsers.map((user) => [user.id, 'present'])) } }));
+    if (isAttendanceLocked(selectedDate)) { notify('This week is closed. Attendance can no longer be changed.'); return; }
+    setAttendance((current) => ({ ...current, [selectedDate]: { ...(current[selectedDate] || {}), ...Object.fromEntries(activeUsers.map((user) => [user.id, { status: 'present', arrivalTime: '' }])) } }));
     notify(`Everyone marked present for ${shortDate(selectedDate, { month: 'short', day: 'numeric' })}`);
   };
   const changeDate = (delta) => {
@@ -497,21 +574,33 @@ function TeamManager({ onSignOut }) {
     const days = new Date(year, month, 0).getDate();
     return Array.from({ length: days }, (_, i) => `${selectedMonth}-${pad(i + 1)}`);
   }, [selectedMonth]);
+  const selectedMonthRecords = monthDays.flatMap((date) => Object.entries(attendance[date] || {}).map(([userId, value]) => ({ date, userId, ...attendanceRecord(value) }))).filter((record) => record.status);
 
   const exportAttendance = () => {
-    const records = [['Date', 'Name', 'Role', 'Status']];
-    const summary = [['Date', 'Present', 'Absent', 'Late', 'Very late', 'Not marked']];
+    const records = [['Date', 'Name', 'Role', 'Status', 'Arrival time']];
+    const summary = [['Date', 'Present', 'Leave', 'Absent', 'Very late', 'Not marked']];
     const archivedUsers = users.filter((user) => user.active === false);
     for (const date of monthDays) {
       const dayUsers = [...activeUsers, ...archivedUsers.filter((user) => attendance[date]?.[user.id])];
-      for (const user of dayUsers) records.push([date, user.name, user.role, attendance[date]?.[user.id] || 'Not marked']);
-      const statuses = dayUsers.map((user) => attendance[date]?.[user.id] || '');
-      summary.push([date, ...['present', 'absent', 'late', 'very late'].map((status) => statuses.filter((value) => value === status).length), statuses.filter((value) => !value).length]);
+      for (const user of dayUsers) {
+        const record = attendanceRecord(attendance[date]?.[user.id]);
+        records.push([date, user.name, user.role, record.status || 'Not marked', record.status === 'very late' ? record.arrivalTime || '' : '']);
+      }
+      const statuses = dayUsers.map((user) => attendanceStatus(attendance[date]?.[user.id]) || '');
+      summary.push([date, ...['present', 'leave', 'absent', 'very late'].map((status) => statuses.filter((value) => value === status).length), statuses.filter((value) => !value).length]);
     }
-    downloadWorkbook(`attendance-${selectedMonth}.xlsx`, [{ name: 'Daily records', rows: records }, { name: 'Daily summary', rows: summary }]);
+    const people = [...activeUsers, ...archivedUsers.filter((user) => monthDays.some((date) => attendance[date]?.[user.id]))];
+    const personSummary = [['Team member', 'Role', 'Present days', 'Leave days', 'Absent days', 'Very late days', 'Arrival times']];
+    for (const user of people) {
+      const memberRecords = selectedMonthRecords.filter((record) => record.userId === user.id);
+      const count = (status) => memberRecords.filter((record) => attendanceStatus(record) === status).length;
+      const arrivals = memberRecords.filter((record) => record.status === 'very late' && record.arrivalTime).map((record) => `${record.date} ${record.arrivalTime}`).join('; ');
+      personSummary.push([user.name, user.role, count('present'), count('leave'), count('absent'), count('very late'), arrivals]);
+    }
+    downloadWorkbook(`attendance-${selectedMonth}.xlsx`, [{ name: 'Daily records', rows: records }, { name: 'Daily summary', rows: summary }, { name: 'Person summary', rows: personSummary }]);
     notify('Attendance Excel workbook downloaded');
   };
-  const printReport = (title) => { document.title = `Preciseway Engineering — ${title}`; setPrintMode(true); window.setTimeout(() => window.print(), 120); };
+  const printReport = (title) => { document.title = `BaseGrid — ${title}`; setPrintMode(true); window.setTimeout(() => window.print(), 120); };
   const exportDues = () => {
     const byId = Object.fromEntries(users.map((user) => [user.id, user]));
     const records = [['Name', 'Description', 'Amount (PKR)', 'Amount date', 'Status'], ...dues.map((due) => [byId[due.userId]?.name || 'Removed member', due.description, due.amount, due.amountDate || due.dueDate || due.createdAt || '', due.status])];
@@ -525,29 +614,38 @@ function TeamManager({ onSignOut }) {
   };
   const exportExpenses = () => {
     const rows = [['Amount date', 'Details', 'Category', 'Amount (PKR)'], ...expenses.map((expense) => [expense.amountDate || expense.createdAt || '', expense.details, expense.category, expense.amount])];
-    downloadWorkbook(`preciseway-expenses-${today()}.xlsx`, [{ name: 'Bills and expenses', rows }]);
+    downloadWorkbook(`basegrid-expenses-${today()}.xlsx`, [{ name: 'Bills and expenses', rows }]);
     notify('Expense Excel workbook downloaded');
   };
   const exportEquipment = () => {
     const rows = [['Equipment', 'Category', 'Details / model', 'Quantity', 'Status', 'Assigned to', 'Serial / asset tag', 'Notes'], ...equipment.map((item) => [item.name, item.category, item.details || '', Number(item.quantity) || 0, item.status === 'in-use' ? 'In use' : 'Available', item.assignedTo || '', item.serial || '', item.notes || ''])];
-    downloadWorkbook(`preciseway-it-equipment-${today()}.xlsx`, [{ name: 'IT equipment', rows }]);
+    downloadWorkbook(`basegrid-it-equipment-${today()}.xlsx`, [{ name: 'IT equipment', rows }]);
     notify('IT equipment Excel workbook downloaded');
   };
   const exportDemands = () => {
     const byId = Object.fromEntries(users.map((user) => [user.id, user]));
     const rows = [['Request date', 'Requested by', 'Demand / item', 'Quantity', 'Details / reason', 'Approval', 'Given'], ...demands.map((demand) => [demand.requestedAt || demand.createdAt || '', byId[demand.userId]?.name || 'Removed member', demand.title, Number(demand.quantity) || 1, demand.details || '', demand.approvalStatus === 'approved' ? 'Approved' : 'Not approved', demand.fulfillmentStatus === 'given' ? 'Given' : 'Not given'])];
-    downloadWorkbook(`preciseway-demands-${today()}.xlsx`, [{ name: 'Demand requests', rows }]);
+    downloadWorkbook(`basegrid-demands-${today()}.xlsx`, [{ name: 'Demand requests', rows }]);
     notify('Demand requests Excel workbook downloaded');
   };
   const exportAllData = () => {
     const range = getReportRange(exportRangeType, exportMonth, exportWeekDate);
     const byId = Object.fromEntries(users.map((user) => [user.id, user]));
-    const attendanceRows = [['Date', 'Team member', 'Role', 'Status']];
-    const attendanceSummary = [['Date', 'Present', 'Absent', 'Late', 'Very late', 'Records']];
+    const attendanceRows = [['Date', 'Team member', 'Role', 'Status', 'Arrival time']];
+    const attendanceSummary = [['Date', 'Present', 'Leave', 'Absent', 'Very late', 'Records']];
     for (const date of Object.keys(attendance).sort().filter((value) => dateIsInRange(value, range))) {
-      const daily = Object.entries(attendance[date] || {}).filter(([, status]) => Boolean(status));
-      for (const [userId, status] of daily) attendanceRows.push([date, byId[userId]?.name || 'Removed member', byId[userId]?.role || '', status]);
-      attendanceSummary.push([date, ...['present', 'absent', 'late', 'very late'].map((status) => daily.filter(([, value]) => value === status).length), daily.length]);
+      const daily = Object.entries(attendance[date] || {}).map(([userId, value]) => [userId, attendanceRecord(value)]).filter(([, record]) => Boolean(record.status));
+      for (const [userId, record] of daily) attendanceRows.push([date, byId[userId]?.name || 'Removed member', byId[userId]?.role || '', record.status, record.status === 'very late' ? record.arrivalTime || '' : '']);
+      attendanceSummary.push([date, ...['present', 'leave', 'absent', 'very late'].map((status) => daily.filter(([, record]) => record.status === status).length), daily.length]);
+    }
+    const attendanceRecords = Object.keys(attendance).filter((date) => dateIsInRange(date, range)).flatMap((date) => Object.entries(attendance[date] || {}).map(([userId, value]) => ({ date, userId, ...attendanceRecord(value) }))).filter((record) => record.status);
+    const personAttendanceRows = [['Team member', 'Role', 'Present days', 'Leave days', 'Absent days', 'Very late days', 'Arrival times']];
+    for (const member of users) {
+      const records = attendanceRecords.filter((record) => record.userId === member.id);
+      if (member.active === false && !records.length) continue;
+      const count = (status) => records.filter((record) => record.status === status).length;
+      const arrivals = records.filter((record) => record.status === 'very late' && record.arrivalTime).map((record) => `${record.date} ${record.arrivalTime}`).join('; ');
+      personAttendanceRows.push([member.name, member.role, count('present'), count('leave'), count('absent'), count('very late'), arrivals]);
     }
     const dueItems = dues.filter((due) => dateIsInRange(due.amountDate || due.dueDate || due.createdAt, range));
     const dueRows = [['Amount date', 'Team member', 'Description', 'Amount (PKR)', 'Status', 'Paid date'], ...dueItems.map((due) => [due.amountDate || due.dueDate || due.createdAt || '', byId[due.userId]?.name || 'Removed member', due.description, due.amount, due.status, due.paidAt || ''])];
@@ -568,15 +666,23 @@ function TeamManager({ onSignOut }) {
     const memberRows = [['Name', 'Role', 'Contact', 'Status', 'Joined', 'Left date'], ...users.map((user) => [user.name, user.role, user.contact || '', user.active === false ? 'Removed' : 'Active', user.createdAt || '', user.leftAt || ''])];
     const laptopRows = [['Team member', 'Device', 'Status', 'Last updated'], ...users.map((user) => [user.name, 'Laptop', laptops[user.id] === 'out' ? 'Out' : 'In', laptops[`${user.id}:updated`] || ''])];
     const equipmentRows = [['Equipment', 'Category', 'Details / model', 'Quantity', 'Status', 'Assigned to', 'Serial / asset tag', 'Notes'], ...equipment.map((item) => [item.name, item.category, item.details || '', Number(item.quantity) || 0, item.status === 'in-use' ? 'In use' : 'Available', item.assignedTo || '', item.serial || '', item.notes || ''])];
+    const cashItems = cashEntries.filter((entry) => dateIsInRange(entry.date || entry.createdAt, range));
+    const cashRows = [['Date', 'Type', 'Reason', 'Amount (PKR)'], ...cashItems.map((entry) => [entry.date || entry.createdAt || '', entry.type === 'opening' ? 'Opening balance' : entry.type === 'deduction' ? 'Deduction' : 'Addition', entry.reason || '', Number(entry.amount) || 0])];
+    const offTimeItems = offTimes.filter((record) => dateIsInRange(record.date, range));
+    const offTimeRows = [['Date', 'Team member', 'Departure time', 'Break start', 'Break end'], ...offTimeItems.flatMap((record) => {
+      const name = byId[record.userId]?.name || 'Removed member';
+      return record.breaks?.length ? record.breaks.map((item) => [record.date, name, record.departureTime || '', item.start || '', item.end || '']) : [[record.date, name, record.departureTime || '', '', '']];
+    })];
     const activeLaptopCount = activeUsers.length - outCount;
     const summaryRows = [
-      ['Preciseway Engineering — Company data export', ''],
+      ['BaseGrid — Company data export', ''],
       ['Period', range.label],
       ['Generated', today()],
       ['TEAM', ''],
       ['Active members', activeUsers.length],
       ['ATTENDANCE', ''],
       ['Attendance records in period', attendanceRows.length - 1],
+      ['People with attendance records', personAttendanceRows.length - 1],
       ['DUES & PAYMENTS', ''],
       ['Due records in period', dueItems.length],
       ['Unpaid dues in period (PKR)', dueItems.filter((due) => due.status === 'unpaid').reduce((sum, due) => sum + Number(due.amount), 0)],
@@ -594,13 +700,19 @@ function TeamManager({ onSignOut }) {
       ['Equipment records', equipment.length],
       ['Equipment quantity available', availableEquipment],
       ['Equipment quantity in use', inUseEquipment],
+      ['OFFICE CASH', ''],
+      ['Office cash balance (PKR)', cashBalance],
+      ['Office cash transactions in period', cashItems.length],
+      ['DEPARTURE & BREAKS', ''],
+      ['Departure records in period', offTimeItems.length],
     ];
     const rangeSlug = exportRangeType === 'month' ? range.start.slice(0, 7) : exportRangeType === 'week' ? `week-of-${range.start}` : 'overall';
-    downloadWorkbook(`preciseway-company-data-${rangeSlug}.xlsx`, [
+    downloadWorkbook(`basegrid-company-data-${rangeSlug}.xlsx`, [
       { name: 'Summary', rows: summaryRows },
       { name: 'Members', rows: memberRows },
       { name: 'Attendance', rows: attendanceRows },
       { name: 'Daily attendance', rows: attendanceSummary },
+      { name: 'Member attendance', rows: personAttendanceRows },
       { name: 'Member dues', rows: dueRows },
       { name: 'Dues summary', rows: duesSummary },
       { name: 'Other expenses', rows: expenseRows },
@@ -608,6 +720,8 @@ function TeamManager({ onSignOut }) {
       { name: 'Demand requests', rows: demandRows },
       { name: 'Laptop register', rows: laptopRows },
       { name: 'IT equipment', rows: equipmentRows },
+      { name: 'Office cash', rows: cashRows },
+      { name: 'Off time and breaks', rows: offTimeRows },
     ]);
     notify(`Company workbook downloaded · ${range.label}`);
   };
@@ -615,6 +729,8 @@ function TeamManager({ onSignOut }) {
   const navItems = [
     { id: 'overview', label: 'Overview', icon: LayoutDashboard, section: 'WORKSPACE' },
     { id: 'attendance', label: 'Attendance', icon: CalendarDays },
+    { id: 'office-cash', label: 'Office cash', icon: Banknote },
+    { id: 'off-time', label: 'Off time & breaks', icon: Coffee },
     { id: 'dues', label: 'Dues & payments', icon: Wallet, badge: outstanding.length || null },
     { id: 'expenses', label: 'Other bills / expenses', icon: Banknote },
     { id: 'it-equipment', label: 'IT Equipment', icon: Boxes },
@@ -622,12 +738,12 @@ function TeamManager({ onSignOut }) {
     { id: 'laptops', label: 'Laptop register', icon: Laptop },
     { id: 'settings', label: 'Settings', icon: Settings2 },
   ];
-  const tabTitles = { overview: 'Overview', attendance: 'Attendance', dues: 'Dues & payments', expenses: 'Other bills / expenses', 'it-equipment': 'IT Equipment', demands: 'Demand requests', laptops: 'Laptop register', settings: 'Settings' };
+  const tabTitles = { overview: 'Overview', attendance: 'Attendance', 'office-cash': 'Office cash', 'off-time': 'Off time & breaks', dues: 'Dues & payments', expenses: 'Other bills / expenses', 'it-equipment': 'IT Equipment', demands: 'Demand requests', laptops: 'Laptop register', settings: 'Settings' };
 
   return <div className="app-shell">
     <aside className="sidebar">
-      <div className="brand"><img className="brand-logo" src={companyLogo} alt="Preciseway Engineering" /></div>
-      <div className="workspace-select"><span className="workspace-avatar">PE</span><span className="workspace-copy"><b>Preciseway Engineering</b><small>Company workspace</small></span><ChevronDown size={15} className="muted-icon" /></div>
+      <div className="brand"><img className="brand-logo" src={companyLogo} alt="BaseGrid" /></div>
+      <div className="workspace-select"><span className="workspace-avatar">BG</span><span className="workspace-copy"><b>BaseGrid</b><small>Company workspace</small></span><ChevronDown size={15} className="muted-icon" /></div>
       <div className="side-label">WORKSPACE</div>
       <nav className="side-nav" aria-label="Main navigation">{navItems.map((item) => {
         const Icon = item.icon;
@@ -636,14 +752,14 @@ function TeamManager({ onSignOut }) {
       <div className="side-divider" />
       <div className="sidebar-spacer" />
       <div className="storage-card"><span className="storage-mark"><ShieldCheck size={17} /></span><div><b>Shared company workspace</b><p>{syncIssue || (syncLabel === 'Changes synced' ? 'Cloud-synced across devices.' : syncLabel)}</p></div><button title={syncIssue || 'Workspace data syncs through Firebase'} onClick={() => notify(syncIssue || syncLabel)} aria-label="About cloud sync"><ArrowUpRight size={15} /></button></div>
-      <div className="profile-row"><span className="profile-avatar">PE</span><div className="profile-copy"><b>Preciseway Engineering</b><small>Team management</small></div><MoreHorizontal size={18} className="muted-icon" /></div>
+      <div className="profile-row"><span className="profile-avatar">BG</span><div className="profile-copy"><b>BaseGrid</b><small>Team management</small></div><MoreHorizontal size={18} className="muted-icon" /></div>
     </aside>
 
     <main className="main-area">
-      <header className="topbar"><div className="breadcrumb"><span>Preciseway Engineering</span><span className="crumb-slash">/</span><b>{tabTitles[activeTab]}</b></div><div className="topbar-right"><span className={`today-chip ${syncStatuses.includes('error') ? 'sync-error' : ''}`} title={syncIssue || 'Your records are shared with the workspace'}><span className="live-dot" /> {syncLabel}</span><button className="help-button" onClick={() => notify('Tip: export your records regularly to keep a backup')}><CircleHelp size={17} /><span>Help</span></button><button className="profile-avatar top-profile sign-out-button" title="Sign out" aria-label="Sign out" onClick={onSignOut}><LogOut size={14} /></button></div></header>
+      <header className="topbar"><div className="breadcrumb"><span>BaseGrid</span><span className="crumb-slash">/</span><b>{tabTitles[activeTab]}</b></div><div className="topbar-right"><span className={`today-chip ${syncStatuses.includes('error') ? 'sync-error' : ''}`} title={syncIssue || 'Your records are shared with the workspace'}><span className="live-dot" /> {syncLabel}</span><button className="help-button" onClick={() => notify('Tip: export your records regularly to keep a backup')}><CircleHelp size={17} /><span>Help</span></button><button className="profile-avatar top-profile sign-out-button" title="Sign out" aria-label="Sign out" onClick={onSignOut}><LogOut size={14} /></button></div></header>
       <div className="page-content">
         {activeTab === 'overview' && <>
-          <div className="welcome-row"><div><div className="eyebrow">{new Date().toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' }).toUpperCase()}</div><h1>Preciseway Engineering at a glance.</h1><p className="page-subtitle">Attendance, member dues, and laptop tracking for your team.</p></div><button className="button button-primary" onClick={() => openUserModal()}><UserRoundPlus size={17} /> Add a member</button></div>
+          <div className="welcome-row"><div><div className="eyebrow">{new Date().toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' }).toUpperCase()}</div><h1>BaseGrid at a glance.</h1><p className="page-subtitle">Attendance, member dues, and laptop tracking for your team.</p></div><button className="button button-primary" onClick={() => openUserModal()}><UserRoundPlus size={17} /> Add a member</button></div>
           <div className="stats-grid">
             <StatCard label="Team members" value={activeUsers.length} note="People in your workspace" icon={Users} tone="green" action={<span className="delta-pill">Active</span>} />
             <StatCard label="Present today" value={`${presentTodayCount} / ${activeUsers.length}`} note={activeUsers.length ? `${Math.round((presentTodayCount / activeUsers.length) * 100)}% of your team` : 'No attendance recorded'} icon={CheckCheck} tone="blue" action={<span className="tiny-date">{shortDate(today(), { month: 'short', day: 'numeric' })}</span>} />
@@ -669,7 +785,7 @@ function TeamManager({ onSignOut }) {
             <button className="quick-card" onClick={() => setActiveTab('laptops')}><span className="quick-icon q-purple"><Laptop size={18} /></span><span><b>Laptop register</b><small>See who has a device</small></span><ArrowUpRight size={16} className="quick-arrow" /></button>
             <button className="quick-card" onClick={() => { setActiveTab('dues'); exportDues(); }}><span className="quick-icon q-green"><Download size={18} /></span><span><b>Export dues summary</b><small>Download an Excel-ready sheet</small></span><ArrowUpRight size={16} className="quick-arrow" /></button>
           </div></section>
-          <footer className="page-footer"><span>Preciseway Engineering · Team management</span><span>Shared with signed-in workspace users <span className="footer-dot">·</span> <button onClick={() => notify(syncIssue || syncLabel)}>About your data</button></span></footer>
+          <footer className="page-footer"><span>BaseGrid · Team management</span><span>Shared with signed-in workspace users <span className="footer-dot">·</span> <button onClick={() => notify(syncIssue || syncLabel)}>About your data</button></span></footer>
         </>}
 
         {activeTab === 'attendance' && <>
@@ -678,8 +794,30 @@ function TeamManager({ onSignOut }) {
           <div className="attendance-layout"><section className="panel calendar-panel"><div className="panel-heading"><div><span className="section-kicker">MONTH AT A GLANCE</span><h2>{monthLabel(selectedMonth)}</h2></div><div className="calendar-nav"><button className="mini-icon-button" aria-label="Previous month" onClick={() => changeMonth(moveMonth(selectedMonth, -1))}><ArrowLeft size={15} /></button><button className="mini-icon-button" aria-label="Next month" onClick={() => changeMonth(moveMonth(selectedMonth, 1))}><ArrowRight size={15} /></button></div></div>
             <CalendarGrid selectedMonth={selectedMonth} selectedDate={selectedDate} monthDays={monthDays} users={users} attendance={attendance} onSelect={setSelectedDate} />
             <div className="calendar-legend"><span><i className="legend-dot present-dot" /> Attendance recorded</span><span><i className="legend-dot selected-dot" /> Selected day</span></div>
-          </section><section className="panel roster-panel"><div className="panel-heading roster-heading"><div><span className="section-kicker">DAILY ROSTER</span><h2>{shortDate(selectedDate, { weekday: 'short', month: 'short', day: 'numeric' })}</h2></div><button className="button button-soft button-small" onClick={markAllPresent} disabled={!activeUsers.length}><Check size={14} /> All present</button></div><MemberAttendance users={filteredUsers} allUsers={activeUsers} statuses={dayAttendance} onSetStatus={setStatus} emptyAction={() => openUserModal()} /></section></div>
-          <section className="panel export-note"><span className="export-note-icon"><Download size={17} /></span><div><b>Take your records with you</b><p>Excel export includes every team member for each day in {monthLabel(selectedMonth)}. PDF opens your browser's print dialog.</p></div><div className="export-note-actions"><button className="button button-quiet button-small" onClick={() => printReport(`attendance-${selectedMonth}`)}><Printer size={14} /> PDF</button><button className="button button-primary button-small" onClick={exportAttendance}><Download size={14} /> Excel</button></div></section>
+          </section><section className="panel roster-panel"><div className="panel-heading roster-heading"><div><span className="section-kicker">DAILY ROSTER</span><h2>{shortDate(selectedDate, { weekday: 'short', month: 'short', day: 'numeric' })}</h2></div><button className="button button-soft button-small" onClick={markAllPresent} disabled={!activeUsers.length || isAttendanceLocked(selectedDate)}><Check size={14} /> All present</button></div>{isAttendanceLocked(selectedDate) && <div className="settings-footnote attendance-lock-note"><ShieldCheck size={15} /><span>This week is locked. Attendance records are read only.</span></div>}<MemberAttendance users={filteredUsers} allUsers={activeUsers} statuses={dayAttendance} onSetStatus={setStatus} locked={isAttendanceLocked(selectedDate)} emptyAction={() => openUserModal()} /></section></div>
+          <section className="panel ledger-panel attendance-people-panel"><div className="panel-heading ledger-heading"><div><span className="section-kicker">PER PERSON</span><h2>{monthLabel(selectedMonth)} summary</h2></div><span className="settings-count">{activeUsers.length} active</span></div><div className="table-scroll"><table><thead><tr><th>TEAM MEMBER</th><th>PRESENT</th><th>LEAVE</th><th>ABSENT</th><th>VERY LATE</th><th>ARRIVAL TIMES</th></tr></thead><tbody>{activeUsers.map((member, index) => {
+            const records = selectedMonthRecords.filter((record) => record.userId === member.id);
+            const count = (status) => records.filter((record) => record.status === status).length;
+            const arrivalTimes = records.filter((record) => record.status === 'very late' && record.arrivalTime).map((record) => `${Number(record.date.slice(-2))}: ${record.arrivalTime}`).join(', ');
+            return <tr key={member.id}><td><span className="person-cell"><Avatar name={member.name} index={index} small /><span><b>{member.name}</b><small>{member.role}</small></span></span></td><td>{count('present')}</td><td>{count('leave')}</td><td>{count('absent')}</td><td>{count('very late')}</td><td className="attendance-arrivals">{arrivalTimes || '—'}</td></tr>;
+          })}</tbody></table></div></section>
+          <section className="panel export-note"><span className="export-note-icon"><Download size={17} /></span><div><b>Take your records with you</b><p>Excel export includes daily details, per-person totals, and very late arrival times for {monthLabel(selectedMonth)}. PDF opens your browser's print dialog.</p></div><div className="export-note-actions"><button className="button button-quiet button-small" onClick={() => printReport(`attendance-${selectedMonth}`)}><Printer size={14} /> PDF</button><button className="button button-primary button-small" onClick={exportAttendance}><Download size={14} /> Excel</button></div></section>
+        </>}
+
+        {activeTab === 'office-cash' && <>
+          <div className="welcome-row page-title-row"><div><div className="eyebrow">BASEGRID · OFFICE CASH</div><h1>Office boy cash ledger</h1><p className="page-subtitle">Track cash held, every addition, and each deduction with its reason.</p></div><button className="button button-primary" onClick={openCashModal}><Plus size={16} /> Add cash record</button></div>
+          <div className="stats-grid dues-stats"><StatCard label="Cash currently held" value={money(cashBalance)} note="Opening balance + additions − deductions" icon={Wallet} tone="green" /><StatCard label="Total added" value={money(cashAdded)} note="Opening balance and later additions" icon={ArrowUpRight} tone="blue" /><StatCard label="Total deducted" value={money(cashDeducted)} note="Money spent from office cash" icon={CreditCard} tone="amber" /><StatCard label="Transactions" value={cashEntries.length} note="Full cash history" icon={ClipboardList} tone="violet" /></div>
+          <section className="panel ledger-panel"><div className="panel-heading ledger-heading"><div><span className="section-kicker">CASH HISTORY</span><h2>Opening balance, additions & deductions</h2></div>{!cashEntries.some((entry) => entry.type === 'opening') && <button className="button button-quiet button-small" onClick={() => setModal('cash-opening')}><Plus size={15} /> Set opening balance</button>}</div>
+            {cashEntries.length ? <div className="table-scroll"><table><thead><tr><th>DATE</th><th>TYPE</th><th>REASON / DETAILS</th><th>AMOUNT</th><th>BALANCE</th></tr></thead><tbody>{[...cashEntries].sort((a, b) => (a.date || '').localeCompare(b.date || '') || (a.createdAt || '').localeCompare(b.createdAt || '')).reduce((items, entry) => { const previous = items.length ? items[items.length - 1].balance : 0; const balance = previous + (entry.type === 'deduction' ? -1 : 1) * Number(entry.amount || 0); items.push({ entry, balance }); return items; }, []).reverse().map(({ entry, balance }) => <tr key={entry.id}><td>{shortDate(entry.date || entry.createdAt)}</td><td><span className={`status-pill ${entry.type === 'deduction' ? 'status-unpaid' : 'status-paid'}`}>{entry.type === 'opening' ? 'Opening balance' : entry.type === 'deduction' ? 'Deduction' : 'Addition'}</span></td><td>{entry.reason}</td><td className="amount-cell">{entry.type === 'deduction' ? '− ' : '+ '}{money(entry.amount)}</td><td className="amount-cell">{money(balance)}</td></tr>)}</tbody></table></div> : <EmptyState icon={Wallet} title="No office cash recorded" description="Start with the amount currently held, then record each addition and deduction." action={<button className="button button-primary button-small" onClick={openCashModal}><Plus size={15} /> Record cash balance</button>} />}
+            <div className="ledger-footer"><span>{cashEntries.length} cash records</span><span>Each entry stays in the shared cash history.</span></div></section>
+        </>}
+
+        {activeTab === 'off-time' && <>
+          <div className="welcome-row page-title-row"><div><div className="eyebrow">TEAM MANAGEMENT · DAILY TIMING</div><h1>Departure time & breaks</h1><p className="page-subtitle">Record when each person leaves and every break they take.</p></div><label className="field off-time-date"><span>Work date</span><input type="date" value={offTimeDate} onChange={(event) => setOffTimeDate(event.target.value)} /></label></div>
+          <div className="stats-grid dues-stats"><StatCard label="Team members" value={activeUsers.length} note="Active people in the workspace" icon={Users} tone="green" /><StatCard label="Departure recorded" value={selectedDayOffTimes.filter((record) => record.departureTime).length} note={`For ${shortDate(offTimeDate, { month: 'short', day: 'numeric' })}`} icon={LogOut} tone="blue" /><StatCard label="Breaks logged" value={selectedDayOffTimes.reduce((total, record) => total + (record.breaks?.length || 0), 0)} note="Breaks saved for this date" icon={Coffee} tone="violet" /><StatCard label="Daily records" value={selectedDayOffTimes.length} note="Members with timing details" icon={Clock3} tone="amber" /></div>
+          <section className="panel ledger-panel"><div className="panel-heading ledger-heading"><div><span className="section-kicker">TEAM TIMINGS</span><h2>{shortDate(offTimeDate, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })}</h2></div></div>
+            {activeUsers.length ? <div className="table-scroll"><table><thead><tr><th>TEAM MEMBER</th><th>DEPARTURE</th><th>BREAK DETAILS</th><th>ACTIONS</th></tr></thead><tbody>{activeUsers.map((member, index) => { const record = selectedDayOffTimes.find((item) => item.userId === member.id); const breakText = record?.breaks?.map((item) => `${item.start || '—'} to ${item.end || '—'}`).join(' · ') || 'No breaks recorded'; return <tr key={member.id}><td><span className="person-cell"><Avatar name={member.name} index={index} small /><span><b>{member.name}</b><small>{member.role}</small></span></span></td><td>{record?.departureTime || 'Not recorded'}</td><td className="off-time-breaks">{breakText}</td><td><button className="button button-quiet button-small" onClick={() => openOffTimeModal(member, record || null)}><Pencil size={13} /> {record ? 'Edit times' : 'Add times'}</button></td></tr>; })}</tbody></table></div> : <EmptyState icon={Users} title="Add team members first" description="Once your team is set up, their departure and break times will appear here." action={<button className="button button-primary button-small" onClick={() => openUserModal()}><Plus size={15} /> Add a member</button>} />}
+            <div className="ledger-footer"><span>Selected day: {shortDate(offTimeDate)}</span><span>Each person can have multiple break periods.</span></div></section>
         </>}
 
         {activeTab === 'dues' && <>
@@ -694,7 +832,7 @@ function TeamManager({ onSignOut }) {
         </>}
 
         {activeTab === 'expenses' && <>
-          <div className="welcome-row page-title-row"><div><div className="eyebrow">PRECISEWAY ENGINEERING · ACCOUNTS</div><h1>Other bills & expenses</h1><p className="page-subtitle">Record company bills, supplies, travel, and other spending.</p></div><div className="title-actions"><button className="button button-quiet" onClick={() => printReport('other-bills-expenses')}><Printer size={16} /> Save as PDF</button><button className="button button-quiet" onClick={exportExpenses}><Download size={16} /> Export Excel</button><button className="button button-primary" onClick={() => openExpenseModal()}><Plus size={16} /> Add expense</button></div></div>
+          <div className="welcome-row page-title-row"><div><div className="eyebrow">BASEGRID · ACCOUNTS</div><h1>Other bills & expenses</h1><p className="page-subtitle">Record company bills, supplies, travel, and other spending.</p></div><div className="title-actions"><button className="button button-quiet" onClick={() => printReport('other-bills-expenses')}><Printer size={16} /> Save as PDF</button><button className="button button-quiet" onClick={exportExpenses}><Download size={16} /> Export Excel</button><button className="button button-primary" onClick={() => openExpenseModal()}><Plus size={16} /> Add expense</button></div></div>
           <div className="stats-grid dues-stats"><StatCard label="Total expenses" value={money(expenseTotal)} note="All recorded bills and expenses" icon={Banknote} tone="amber" /><StatCard label="Expense records" value={expenses.length} note="Shared workspace records" icon={CreditCard} tone="blue" /><StatCard label="This month" value={money(expenses.filter((item) => (item.amountDate || item.createdAt || '').startsWith(today().slice(0, 7))).reduce((sum, item) => sum + Number(item.amount), 0))} note="Recorded in the current month" icon={CalendarDays} tone="violet" /><StatCard label="Categories" value={new Set(expenses.map((item) => item.category)).size} note="Types of business spending" icon={Wallet} tone="green" /></div>
           <section className="panel ledger-panel"><div className="panel-heading ledger-heading"><div><span className="section-kicker">BILLS & EXPENSES</span><h2>Expense register</h2></div><div className="ledger-actions"><label className="search-box"><Search size={15} /><input placeholder="Search expense details" value={searchTerm} onChange={(e) => setSearchTerm(e.target.value)} /></label><button className="button button-primary button-small" onClick={() => openExpenseModal()}><Plus size={15} /> Add expense</button></div></div>
             {expenses.filter((expense) => `${expense.details} ${expense.category}`.toLowerCase().includes(searchTerm.toLowerCase())).length ? <div className="table-scroll"><table><thead><tr><th>AMOUNT DATE</th><th>DETAILS</th><th>CATEGORY</th><th>AMOUNT</th><th>ACTIONS</th></tr></thead><tbody>{expenses.filter((expense) => `${expense.details} ${expense.category}`.toLowerCase().includes(searchTerm.toLowerCase())).map((expense) => <tr key={expense.id}><td>{shortDate(expense.amountDate || expense.createdAt)}</td><td className="expense-details-cell">{expense.details}</td><td><span className="category-chip">{expense.category}</span></td><td className="amount-cell">{money(expense.amount)}</td><td className="row-actions"><button className="row-menu" title="Edit expense" aria-label={`Edit ${expense.details}`} onClick={() => openExpenseModal(expense)}><Pencil size={14} /></button><button className="row-menu" title="Remove expense" aria-label={`Remove ${expense.details}`} onClick={() => setExpenses((list) => list.filter((item) => item.id !== expense.id))}><X size={15} /></button></td></tr>)}</tbody></table></div> : <EmptyState icon={Banknote} title="No bills or expenses yet" description="Add a company bill or expense to start the register." action={<button className="button button-primary button-small" onClick={() => openExpenseModal()}><Plus size={15} /> Add expense</button>} />}
@@ -723,7 +861,7 @@ function TeamManager({ onSignOut }) {
         </>}
 
         {activeTab === 'settings' && <>
-          <div className="welcome-row page-title-row"><div><div className="eyebrow">PRECISEWAY ENGINEERING</div><h1>Member settings</h1><p className="page-subtitle">Update member details or remove someone who has left.</p></div><button className="button button-primary" onClick={() => openUserModal()}><UserRoundPlus size={16} /> Add a member</button></div>
+          <div className="welcome-row page-title-row"><div><div className="eyebrow">BASEGRID</div><h1>Member settings</h1><p className="page-subtitle">Update member details or remove someone who has left.</p></div><button className="button button-primary" onClick={() => openUserModal()}><UserRoundPlus size={16} /> Add a member</button></div>
           <section className="panel member-settings-panel"><div className="panel-heading ledger-heading"><div><span className="section-kicker">TEAM MEMBERS</span><h2>Member list</h2></div><span className="settings-count">{activeUsers.length} active</span></div>
             {users.length ? <div className="table-scroll"><table><thead><tr><th>MEMBER</th><th>CONTACT</th><th>OUTSTANDING DUES</th><th>STATUS</th><th>ACTIONS</th></tr></thead><tbody>{users.map((user, index) => {
               const balance = dues.filter((due) => due.userId === user.id && due.status === 'unpaid').reduce((sum, due) => sum + Number(due.amount), 0);
@@ -752,8 +890,10 @@ function TeamManager({ onSignOut }) {
     {modal === 'expense' && <ExpenseModal expense={editingExpense} onClose={closeModal} onSave={saveExpense} />}
     {modal === 'equipment' && <EquipmentModal item={editingEquipment} onClose={closeModal} onSave={saveEquipment} />}
     {modal === 'demand' && <DemandModal demand={editingDemand} users={users} onClose={closeModal} onSave={saveDemand} />}
+    {(modal === 'cash' || modal === 'cash-opening') && <CashEntryModal initialType={modal === 'cash-opening' ? 'opening' : 'addition'} openingExists={cashEntries.some((entry) => entry.type === 'opening')} onClose={closeModal} onSave={saveCashEntry} />}
+    {modal === 'offTime' && editingOffTime && <OffTimeModal user={editingOffTime.user} date={offTimeDate} record={editingOffTime.record} onClose={closeModal} onSave={saveOffTime} />}
     {notice && <div className="toast"><span><Check size={14} /></span>{notice}</div>}
-    <button className="mobile-add" aria-label={activeTab === 'it-equipment' ? 'Add equipment' : activeTab === 'demands' ? 'Add a demand' : 'Add a team member'} onClick={() => activeTab === 'it-equipment' ? openEquipmentModal() : activeTab === 'demands' ? (activeUsers.length ? openDemandModal() : openUserModal()) : openUserModal()}><Plus size={22} /></button>
+    <button className="mobile-add" aria-label={activeTab === 'office-cash' ? 'Add cash record' : activeTab === 'off-time' ? 'Add departure and break times' : activeTab === 'it-equipment' ? 'Add equipment' : activeTab === 'demands' ? 'Add a demand' : 'Add a team member'} onClick={() => activeTab === 'office-cash' ? openCashModal() : activeTab === 'off-time' ? (activeUsers[0] ? openOffTimeModal(activeUsers[0]) : openUserModal()) : activeTab === 'it-equipment' ? openEquipmentModal() : activeTab === 'demands' ? (activeUsers.length ? openDemandModal() : openUserModal()) : openUserModal()}><Plus size={22} /></button>
   </div>;
 }
 
@@ -792,7 +932,7 @@ function CalendarGrid({ selectedMonth, selectedDate, monthDays, users, attendanc
   const [year, month] = selectedMonth.split('-').map(Number);
   const leading = (new Date(year, month - 1, 1).getDay() + 6) % 7;
   return <div className="calendar-grid"><div className="weekday-row">{['M', 'T', 'W', 'T', 'F', 'S', 'S'].map((day, i) => <span key={`${day}-${i}`}>{day}</span>)}</div><div className="day-grid">{Array.from({ length: leading }, (_, i) => <span key={`blank-${i}`} className="calendar-blank" />)}{monthDays.map((date) => {
-    const marked = users.filter((user) => attendance[date]?.[user.id] === 'present').length;
+    const marked = users.filter((user) => attendanceStatus(attendance[date]?.[user.id]) === 'present').length;
     const hasRecord = users.some((user) => Boolean(attendance[date]?.[user.id]));
     const allMarked = users.length > 0 && users.every((user) => Boolean(attendance[date]?.[user.id]));
     const isToday = date === today();
@@ -800,12 +940,20 @@ function CalendarGrid({ selectedMonth, selectedDate, monthDays, users, attendanc
   })}</div></div>;
 }
 
-function MemberAttendance({ users, allUsers, statuses, onSetStatus, emptyAction }) {
+function MemberAttendance({ users, allUsers, statuses, onSetStatus, locked, emptyAction }) {
   if (!allUsers.length) return <EmptyState icon={Users} title="Start with your team" description="Add your first member to begin recording attendance." action={<button className="button button-primary button-small" onClick={emptyAction}><Plus size={15} /> Add a member</button>} />;
   if (!users.length) return <div className="no-search-results">No team members match that search.</div>;
   return <div className="attendance-table"><div className="attendance-table-head"><span>TEAM MEMBER</span><span>STATUS</span><span>MARK</span></div>{users.map((user, index) => {
-    const status = statuses[user.id] || '';
-    return <div className="attendance-row" key={user.id}><span className="person-cell"><Avatar name={user.name} index={index} small /><span><b>{user.name}</b><small>{user.role}</small></span></span><span className={`attendance-state ${status ? `state-${status.replace(' ', '-')}` : 'state-unmarked'}`}><i />{status ? status.split(' ').map((word) => word[0].toUpperCase() + word.slice(1)).join(' ') : 'Not marked'}</span><span className="attendance-actions">{['present', 'absent', 'late', 'very late'].map((value) => <button key={value} title={`Mark ${value}`} aria-label={`${user.name}: mark ${value}`} className={`attend-button attend-${value.replace(' ', '-')} ${status === value ? 'attend-selected' : ''}`} onClick={() => onSetStatus(user.id, value)}><span aria-hidden="true">{attendanceLabels[value]}</span></button>)}</span></div>;
+    const record = attendanceRecord(statuses[user.id]);
+    const status = record.status || '';
+    const mark = (value) => {
+      if (value !== 'very late') { onSetStatus(user.id, value); return; }
+      const entered = window.prompt(`Enter ${user.name}'s arrival time (24-hour HH:MM)`, record.arrivalTime || '');
+      if (entered === null) return;
+      if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(entered.trim())) { window.alert('Use 24-hour time, for example 09:15 or 14:30.'); return; }
+      onSetStatus(user.id, value, entered.trim());
+    };
+    return <div className="attendance-row" key={user.id}><span className="person-cell"><Avatar name={user.name} index={index} small /><span><b>{user.name}</b><small>{user.role}</small></span></span><span className={`attendance-state ${status ? `state-${status.replace(' ', '-')}` : 'state-unmarked'}`}><i />{status ? status.split(' ').map((word) => word[0].toUpperCase() + word.slice(1)).join(' ') : 'Not marked'}{status === 'very late' && record.arrivalTime ? ` · ${record.arrivalTime}` : ''}</span><span className="attendance-actions">{['present', 'absent', 'leave', 'very late'].map((value) => <button key={value} title={value === 'leave' ? 'Mark leave' : `Mark ${value}`} aria-label={`${user.name}: mark ${value === 'leave' ? 'leave' : value}`} disabled={locked} className={`attend-button attend-${value.replace(' ', '-')} ${status === value ? 'attend-selected' : ''}`} onClick={() => mark(value)}><span aria-hidden="true">{attendanceLabels[value]}</span></button>)}</span></div>;
   })}</div>;
 }
 
@@ -816,10 +964,10 @@ function PrintSheet({ activeTab, selectedMonth, users, attendance, dues, expense
   let columns = [];
   let rows = [];
   if (activeTab === 'attendance') {
-    columns = ['Date', 'Team member', 'Role', 'Status'];
+    columns = ['Date', 'Team member', 'Role', 'Status', 'Arrival time'];
     const activeUsers = users.filter((user) => user.active !== false);
     const formerUsers = users.filter((user) => user.active === false);
-    rows = monthDays.flatMap((date) => [...activeUsers, ...formerUsers.filter((user) => attendance[date]?.[user.id])].map((user) => [date, user.name, user.role, attendance[date]?.[user.id] ? attendance[date][user.id][0].toUpperCase() + attendance[date][user.id].slice(1) : 'Not marked']));
+    rows = monthDays.flatMap((date) => [...activeUsers, ...formerUsers.filter((user) => attendance[date]?.[user.id])].map((user) => { const record = attendanceRecord(attendance[date]?.[user.id]); return [date, user.name, user.role, record.status ? record.status[0].toUpperCase() + record.status.slice(1) : 'Not marked', record.status === 'very late' ? record.arrivalTime || '' : '']; }));
   } else if (activeTab === 'dues') {
     columns = ['Team member', 'Description', 'Amount (PKR)', 'Amount date', 'Status'];
     rows = dues.map((due) => [userById[due.userId]?.name || 'Removed member', due.description, money(due.amount), shortDate(due.amountDate || due.dueDate || due.createdAt), due.status === 'paid' ? 'Paid' : 'Unpaid']);
@@ -840,7 +988,7 @@ function PrintSheet({ activeTab, selectedMonth, users, attendance, dues, expense
     rows = users.filter((user) => user.active !== false).map((user) => [user.name, user.role, user.contact || '']);
   }
   const companyMembers = users.filter((user) => user.active !== false).length;
-  return <section className="print-sheet"><div className="print-brand">Preciseway Engineering</div><h1>{headings[activeTab]}</h1><p>{activeTab === 'attendance' ? monthLabel(selectedMonth) : `Generated ${shortDate(today())}`}</p><div className="print-summary">{rows.length} {activeTab === 'attendance' ? 'attendance records' : 'records'} · {companyMembers} active {companyMembers === 1 ? 'member' : 'members'}</div><table><thead><tr>{columns.map((column) => <th key={column}>{column}</th>)}</tr></thead><tbody>{rows.length ? rows.map((row, index) => <tr key={index}>{row.map((value, i) => <td key={i}>{value}</td>)}</tr>) : <tr><td colSpan={columns.length}>No records to show.</td></tr>}</tbody></table><footer>Preciseway Engineering · Shared workspace report</footer></section>;
+  return <section className="print-sheet"><div className="print-brand">BaseGrid</div><h1>{headings[activeTab]}</h1><p>{activeTab === 'attendance' ? monthLabel(selectedMonth) : `Generated ${shortDate(today())}`}</p><div className="print-summary">{rows.length} {activeTab === 'attendance' ? 'attendance records' : 'records'} · {companyMembers} active {companyMembers === 1 ? 'member' : 'members'}</div><table><thead><tr>{columns.map((column) => <th key={column}>{column}</th>)}</tr></thead><tbody>{rows.length ? rows.map((row, index) => <tr key={index}>{row.map((value, i) => <td key={i}>{value}</td>)}</tr>) : <tr><td colSpan={columns.length}>No records to show.</td></tr>}</tbody></table><footer>BaseGrid · Shared workspace report</footer></section>;
 }
 
 export default App;
