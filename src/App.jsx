@@ -20,6 +20,7 @@ const STORE = {
   laptops: 'daybook.laptops.v1',
   expenses: 'preciseway.expenses.v1',
   equipment: 'preciseway.it-equipment.v1',
+  officeEquipment: 'basegrid.office-equipment.v1',
   demands: 'preciseway.demands.v1',
   cashLedger: 'basegrid.office-cash.v1',
   offTime: 'basegrid.off-time.v1',
@@ -128,6 +129,7 @@ const weekStartDate = (dateValue = today()) => {
 };
 const isAttendanceLocked = (dateValue) => Boolean(dateValue) && dateValue < weekStartDate();
 const equipmentCategories = ['Wires & cables', 'Laptop', 'LCD / Monitor', 'TV', 'Keyboard', 'Mouse', 'Mouse pad / mat', 'Laptop stand', 'Laptop bag', 'Mobile phone', 'Adapter / charger', 'Headset', 'Printer', 'Router', 'Other'];
+const officeEquipmentCategories = ['Furniture', 'Chairs', 'Tables', 'Cups & mugs', 'Kitchen', 'Storage', 'Cleaning', 'Stationery', 'Other'];
 
 function downloadWorkbook(filename, sheets) {
   const workbook = XLSX.utils.book_new();
@@ -253,9 +255,11 @@ function ExpenseModal({ expense, onClose, onSave }) {
   </Modal>;
 }
 
-function EquipmentModal({ item, onClose, onSave }) {
+function EquipmentModal({ item, office = false, onClose, onSave }) {
+  const itemType = office ? 'office equipment' : 'IT equipment';
+  const categories = office ? officeEquipmentCategories : equipmentCategories;
   const [name, setName] = useState(item?.name || '');
-  const [category, setCategory] = useState(item?.category || 'Laptop');
+  const [category, setCategory] = useState(item?.category || (office ? 'Furniture' : 'Laptop'));
   const [details, setDetails] = useState(item?.details || '');
   const [quantity, setQuantity] = useState(item?.quantity ?? 1);
   const [status, setStatus] = useState(item?.status || 'available');
@@ -267,15 +271,15 @@ function EquipmentModal({ item, onClose, onSave }) {
     if (!name.trim() || Number(quantity) < 1) return;
     onSave({ ...(item || {}), id: item?.id || crypto.randomUUID(), name: name.trim(), category: category.trim() || 'Other', details: details.trim(), quantity: Math.floor(Number(quantity)), status, assignedTo: status === 'in-use' ? assignedTo.trim() : '', serial: serial.trim(), notes: notes.trim(), createdAt: item?.createdAt || today(), updatedAt: today() });
   };
-  return <Modal title={item ? 'Edit IT equipment' : 'Add IT equipment'} subtitle={item ? 'Update item details, quantity, or current use.' : 'Record any company IT item, from a cable to a laptop.'} onClose={onClose}>
+  return <Modal title={`${item ? 'Edit' : 'Add'} ${itemType}`} subtitle={item ? 'Update item details, quantity, or current use.' : office ? 'Record furniture, kitchen items, and other office supplies.' : 'Record any company IT item, from a cable to a laptop.'} onClose={onClose}>
     <form onSubmit={submit} className="form-stack equipment-form">
-      <label className="field"><span>Equipment name <b>*</b></span><input autoFocus value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. USB-C cable or Dell Latitude 5440" required /></label>
-      <div className="form-grid"><label className="field"><span>Category</span><input list="equipment-categories" value={category} onChange={(e) => setCategory(e.target.value)} placeholder="Choose or type a category" /><datalist id="equipment-categories">{equipmentCategories.map((value) => <option key={value} value={value} />)}</datalist></label><label className="field"><span>Quantity <b>*</b></span><input type="number" min="1" step="1" value={quantity} onChange={(e) => setQuantity(e.target.value)} required /></label></div>
+      <label className="field"><span>Item name <b>*</b></span><input autoFocus value={name} onChange={(e) => setName(e.target.value)} placeholder={office ? 'e.g. Office chair, meeting table, or mug' : 'e.g. USB-C cable or Dell Latitude 5440'} required /></label>
+      <div className="form-grid"><label className="field"><span>Category</span><input list={`equipment-categories-${office ? 'office' : 'it'}`} value={category} onChange={(e) => setCategory(e.target.value)} placeholder="Choose or type a category" /><datalist id={`equipment-categories-${office ? 'office' : 'it'}`}>{categories.map((value) => <option key={value} value={value} />)}</datalist></label><label className="field"><span>Quantity <b>*</b></span><input type="number" min="1" step="1" value={quantity} onChange={(e) => setQuantity(e.target.value)} required /></label></div>
       <label className="field"><span>Details / model</span><input value={details} onChange={(e) => setDetails(e.target.value)} placeholder="Brand, model, size, color, or other details" /></label>
-      <div className="form-grid"><label className="field"><span>Status</span><select value={status} onChange={(e) => setStatus(e.target.value)}><option value="available">Available</option><option value="in-use">In use</option></select></label><label className="field"><span>{status === 'in-use' ? 'Assigned to' : 'Serial / asset tag'} <small>Optional</small></span><input value={status === 'in-use' ? assignedTo : serial} onChange={(e) => status === 'in-use' ? setAssignedTo(e.target.value) : setSerial(e.target.value)} placeholder={status === 'in-use' ? 'Person or department' : 'Serial number / asset tag'} /></label></div>
-      {status === 'in-use' && <label className="field"><span>Serial / asset tag <small>Optional</small></span><input value={serial} onChange={(e) => setSerial(e.target.value)} placeholder="Serial number or inventory tag" /></label>}
+      <div className="form-grid"><label className="field"><span>Status</span><select value={status} onChange={(e) => setStatus(e.target.value)}><option value="available">Available</option><option value="in-use">In use</option></select></label><label className="field"><span>{status === 'in-use' ? (office ? 'Location / assigned to' : 'Assigned to') : (office ? 'Asset tag' : 'Serial / asset tag')} <small>Optional</small></span><input value={status === 'in-use' ? assignedTo : serial} onChange={(e) => status === 'in-use' ? setAssignedTo(e.target.value) : setSerial(e.target.value)} placeholder={status === 'in-use' ? (office ? 'Office area or department' : 'Person or department') : 'Serial number / asset tag'} /></label></div>
+      {status === 'in-use' && <label className="field"><span>{office ? 'Asset tag' : 'Serial / asset tag'} <small>Optional</small></span><input value={serial} onChange={(e) => setSerial(e.target.value)} placeholder="Serial number or inventory tag" /></label>}
       <label className="field"><span>Notes <small>Optional</small></span><input value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Condition, location, or anything else to remember" /></label>
-      <div className="modal-actions"><button className="button button-quiet" type="button" onClick={onClose}>Cancel</button><button className="button button-primary" type="submit">{item ? <><Check size={16} /> Save changes</> : <><Plus size={16} /> Add equipment</>}</button></div>
+      <div className="modal-actions"><button className="button button-quiet" type="button" onClick={onClose}>Cancel</button><button className="button button-primary" type="submit">{item ? <><Check size={16} /> Save changes</> : <><Plus size={16} /> Add {itemType}</>}</button></div>
     </form>
   </Modal>;
 }
@@ -427,6 +431,7 @@ function TeamManager({ onSignOut }) {
   const [laptops, setLaptops, laptopsSync, laptopsError] = useFirebaseState('laptops', STORE.laptops, {});
   const [expenses, setExpenses, expensesSync, expensesError] = useFirebaseState('expenses', STORE.expenses, []);
   const [equipment, setEquipment, equipmentSync, equipmentError] = useFirebaseState('equipment', STORE.equipment, []);
+  const [officeEquipment, setOfficeEquipment, officeEquipmentSync, officeEquipmentError] = useFirebaseState('officeEquipment', STORE.officeEquipment, []);
   const [demands, setDemands, demandsSync, demandsError] = useFirebaseState('demands', STORE.demands, []);
   const [cashEntries, setCashEntries, cashSync, cashError] = useFirebaseState('cashLedger', STORE.cashLedger, []);
   const [offTimes, setOffTimes, offTimeSync, offTimeError] = useFirebaseState('offTime', STORE.offTime, []);
@@ -438,6 +443,7 @@ function TeamManager({ onSignOut }) {
   const [editingDue, setEditingDue] = useState(null);
   const [editingExpense, setEditingExpense] = useState(null);
   const [editingEquipment, setEditingEquipment] = useState(null);
+  const [editingOfficeEquipment, setEditingOfficeEquipment] = useState(null);
   const [editingDemand, setEditingDemand] = useState(null);
   const [editingOffTime, setEditingOffTime] = useState(null);
   const [printMode, setPrintMode] = useState(false);
@@ -460,8 +466,11 @@ function TeamManager({ onSignOut }) {
   const equipmentTotal = equipment.reduce((sum, item) => sum + Number(item.quantity || 0), 0);
   const availableEquipment = equipment.filter((item) => item.status !== 'in-use').reduce((sum, item) => sum + Number(item.quantity || 0), 0);
   const inUseEquipment = equipment.filter((item) => item.status === 'in-use').reduce((sum, item) => sum + Number(item.quantity || 0), 0);
+  const officeEquipmentTotal = officeEquipment.reduce((sum, item) => sum + Number(item.quantity || 0), 0);
+  const officeEquipmentCategoriesCount = new Set(officeEquipment.map((item) => item.category)).size;
   const filteredUsers = useMemo(() => activeUsers.filter((user) => `${user.name} ${user.contact ?? ''}`.toLowerCase().includes(searchTerm.toLowerCase())), [activeUsers, searchTerm]);
   const filteredEquipment = useMemo(() => equipment.filter((item) => `${item.name} ${item.category} ${item.details} ${item.assignedTo} ${item.serial} ${item.notes}`.toLowerCase().includes(searchTerm.toLowerCase())), [equipment, searchTerm]);
+  const filteredOfficeEquipment = useMemo(() => officeEquipment.filter((item) => `${item.name} ${item.category} ${item.details} ${item.assignedTo} ${item.serial} ${item.notes}`.toLowerCase().includes(searchTerm.toLowerCase())), [officeEquipment, searchTerm]);
   const filteredDemands = useMemo(() => demands.filter((item) => `${item.title} ${item.details || ''} ${users.find((user) => user.id === item.userId)?.name || ''}`.toLowerCase().includes(searchTerm.toLowerCase())), [demands, users, searchTerm]);
   const displayDate = shortDate(selectedDate, { weekday: 'long', month: 'long', day: 'numeric' });
   const membersWithDues = new Set(outstanding.map((item) => item.userId)).size;
@@ -478,12 +487,12 @@ function TeamManager({ onSignOut }) {
   const cashAdded = cashEntries.filter((item) => item.type !== 'deduction').reduce((total, item) => total + Number(item.amount || 0), 0);
   const cashDeducted = cashEntries.filter((item) => item.type === 'deduction').reduce((total, item) => total + Number(item.amount || 0), 0);
   const offTimeAttendance = attendance[offTimeDate] || {};
-  const offTimePresentUsers = users.filter((user) => attendanceStatus(offTimeAttendance[user.id]) === 'present');
-  const offTimePresentIds = new Set(offTimePresentUsers.map((user) => user.id));
-  const selectedDayOffTimes = offTimes.filter((item) => item.date === offTimeDate && offTimePresentIds.has(item.userId)).sort((a, b) => (a.userId || '').localeCompare(b.userId || ''));
+  const offTimeEligibleUsers = users.filter((user) => ['present', 'short leave'].includes(attendanceStatus(offTimeAttendance[user.id])));
+  const offTimeEligibleIds = new Set(offTimeEligibleUsers.map((user) => user.id));
+  const selectedDayOffTimes = offTimes.filter((item) => item.date === offTimeDate && offTimeEligibleIds.has(item.userId)).sort((a, b) => (a.userId || '').localeCompare(b.userId || ''));
   const offTimeDateLocked = isAttendanceLocked(offTimeDate);
-  const syncStatuses = [usersSync, attendanceSync, duesSync, laptopsSync, expensesSync, equipmentSync, demandsSync, cashSync, offTimeSync];
-  const syncIssue = usersError || attendanceError || duesError || laptopsError || expensesError || equipmentError || demandsError || cashError || offTimeError;
+  const syncStatuses = [usersSync, attendanceSync, duesSync, laptopsSync, expensesSync, equipmentSync, officeEquipmentSync, demandsSync, cashSync, offTimeSync];
+  const syncIssue = usersError || attendanceError || duesError || laptopsError || expensesError || equipmentError || officeEquipmentError || demandsError || cashError || offTimeError;
   const syncLabel = syncStatuses.includes('error') ? 'Sync needs attention' : syncStatuses.includes('connecting') ? 'Connecting to cloud' : syncStatuses.includes('syncing') ? 'Syncing changes' : 'Changes synced';
 
   useEffect(() => {
@@ -497,16 +506,17 @@ function TeamManager({ onSignOut }) {
   }, [dues, setDues]);
 
   const notify = (message) => { setNotice(message); window.setTimeout(() => setNotice(''), 2700); };
-  const openUserModal = (user = null) => { setEditingUser(user); setEditingDemand(null); setEditingDue(null); setEditingExpense(null); setEditingEquipment(null); setModal('user'); };
+  const openUserModal = (user = null) => { setEditingUser(user); setEditingDemand(null); setEditingDue(null); setEditingExpense(null); setEditingEquipment(null); setEditingOfficeEquipment(null); setModal('user'); };
   const openDueModal = (due = null) => { setEditingDue(due); setEditingUser(null); setEditingExpense(null); setEditingEquipment(null); setEditingDemand(null); setModal('due'); };
-  const closeModal = () => { setModal(null); setEditingUser(null); setEditingDue(null); setEditingExpense(null); setEditingEquipment(null); setEditingDemand(null); setEditingOffTime(null); };
+  const closeModal = () => { setModal(null); setEditingUser(null); setEditingDue(null); setEditingExpense(null); setEditingEquipment(null); setEditingOfficeEquipment(null); setEditingDemand(null); setEditingOffTime(null); };
   const openExpenseModal = (expense = null) => { setEditingExpense(expense); setEditingUser(null); setEditingDue(null); setEditingEquipment(null); setEditingDemand(null); setModal('expense'); };
   const openEquipmentModal = (item = null) => { setEditingEquipment(item); setEditingUser(null); setEditingDue(null); setEditingExpense(null); setEditingDemand(null); setModal('equipment'); };
+  const openOfficeEquipmentModal = (item = null) => { setEditingOfficeEquipment(item); setEditingUser(null); setEditingDue(null); setEditingExpense(null); setEditingEquipment(null); setEditingDemand(null); setModal('office-equipment'); };
   const openDemandModal = (demand = null) => { setEditingDemand(demand); setEditingUser(null); setEditingDue(null); setEditingExpense(null); setEditingEquipment(null); setModal('demand'); };
   const openCashModal = () => { setEditingUser(null); setEditingDue(null); setEditingExpense(null); setEditingEquipment(null); setEditingDemand(null); setModal('cash'); };
   const openOffTimeModal = (user, record = null) => {
     if (isAttendanceLocked(offTimeDate)) { notify('This week is closed. Departure and breaks can no longer be changed.'); return; }
-    if (attendanceStatus(attendance[offTimeDate]?.[user.id]) !== 'present') { notify('Mark this team member present first.'); return; }
+    if (!['present', 'short leave'].includes(attendanceStatus(attendance[offTimeDate]?.[user.id]))) { notify('Mark this team member Present or Short Leave first.'); return; }
     setEditingOffTime({ user, record }); setModal('offTime');
   };
   const saveUser = (user) => {
@@ -529,6 +539,11 @@ function TeamManager({ onSignOut }) {
     setEquipment((current) => isUpdate ? current.map((record) => record.id === item.id ? item : record) : [item, ...current]);
     closeModal(); notify(isUpdate ? 'Equipment details updated' : 'Equipment added');
   };
+  const saveOfficeEquipment = (item) => {
+    const isUpdate = officeEquipment.some((current) => current.id === item.id);
+    setOfficeEquipment((current) => isUpdate ? current.map((record) => record.id === item.id ? item : record) : [item, ...current]);
+    closeModal(); notify(isUpdate ? 'Office equipment details updated' : 'Office equipment added');
+  };
   const saveDemand = (demand) => {
     const isUpdate = demands.some((current) => current.id === demand.id);
     setDemands((current) => isUpdate ? current.map((item) => item.id === demand.id ? demand : item) : [demand, ...current]);
@@ -542,7 +557,7 @@ function TeamManager({ onSignOut }) {
   };
   const saveOffTime = (record) => {
     if (isAttendanceLocked(record.date)) { notify('This week is closed. Departure and breaks can no longer be changed.'); return; }
-    if (attendanceStatus(attendance[record.date]?.[record.userId]) !== 'present') { notify('Only team members marked present can have departure and break times.'); return; }
+    if (!['present', 'short leave'].includes(attendanceStatus(attendance[record.date]?.[record.userId]))) { notify('Only team members marked Present or Short Leave can have departure and break times.'); return; }
     setOffTimes((current) => current.some((item) => item.id === record.id)
       ? current.map((item) => item.id === record.id ? record : item)
       : [record, ...current]);
@@ -561,6 +576,11 @@ function TeamManager({ onSignOut }) {
     if (!window.confirm(`Remove ${item.name} from the equipment register?`)) return;
     setEquipment((current) => current.filter((record) => record.id !== item.id));
     notify('Equipment removed');
+  };
+  const removeOfficeEquipment = (item) => {
+    if (!window.confirm(`Remove ${item.name} from the office equipment register?`)) return;
+    setOfficeEquipment((current) => current.filter((record) => record.id !== item.id));
+    notify('Office equipment removed');
   };
   const removeMember = (user) => {
     const unpaid = dues.filter((due) => due.userId === user.id && due.status === 'unpaid').reduce((sum, due) => sum + Number(due.amount), 0);
@@ -635,6 +655,11 @@ function TeamManager({ onSignOut }) {
     downloadWorkbook(`basegrid-it-equipment-${today()}.xlsx`, [{ name: 'IT equipment', rows }]);
     notify('IT equipment Excel workbook downloaded');
   };
+  const exportOfficeEquipment = () => {
+    const rows = [['Item', 'Category', 'Details', 'Quantity', 'Status', 'Location / assigned to', 'Asset tag', 'Notes'], ...officeEquipment.map((item) => [item.name, item.category, item.details || '', Number(item.quantity) || 0, item.status === 'in-use' ? 'In use' : 'Available', item.assignedTo || '', item.serial || '', item.notes || ''])];
+    downloadWorkbook(`basegrid-office-equipment-${today()}.xlsx`, [{ name: 'Office equipment', rows }]);
+    notify('Office equipment Excel workbook downloaded');
+  };
   const exportDemands = () => {
     const byId = Object.fromEntries(users.map((user) => [user.id, user]));
     const rows = [['Request date', 'Requested by', 'Demand / item', 'Quantity', 'Details / reason', 'Approval', 'Given'], ...demands.map((demand) => [demand.requestedAt || demand.createdAt || '', byId[demand.userId]?.name || 'Removed member', demand.title, Number(demand.quantity) || 1, demand.details || '', demand.approvalStatus === 'approved' ? 'Approved' : 'Not approved', demand.fulfillmentStatus === 'given' ? 'Given' : 'Not given'])];
@@ -679,9 +704,10 @@ function TeamManager({ onSignOut }) {
     const memberRows = [['Name', 'Role', 'Contact', 'Status', 'Joined', 'Left date'], ...users.map((user) => [user.name, user.role, user.contact || '', user.active === false ? 'Removed' : 'Active', user.createdAt || '', user.leftAt || ''])];
     const laptopRows = [['Team member', 'Device', 'Status', 'Last updated'], ...users.map((user) => [user.name, 'Laptop', laptops[user.id] === 'out' ? 'Out' : 'In', laptops[`${user.id}:updated`] || ''])];
     const equipmentRows = [['Equipment', 'Category', 'Details / model', 'Quantity', 'Status', 'Assigned to', 'Serial / asset tag', 'Notes'], ...equipment.map((item) => [item.name, item.category, item.details || '', Number(item.quantity) || 0, item.status === 'in-use' ? 'In use' : 'Available', item.assignedTo || '', item.serial || '', item.notes || ''])];
+    const officeEquipmentRows = [['Item', 'Category', 'Details', 'Quantity', 'Status', 'Location / assigned to', 'Asset tag', 'Notes'], ...officeEquipment.map((item) => [item.name, item.category, item.details || '', Number(item.quantity) || 0, item.status === 'in-use' ? 'In use' : 'Available', item.assignedTo || '', item.serial || '', item.notes || ''])];
     const cashItems = cashEntries.filter((entry) => dateIsInRange(entry.date || entry.createdAt, range));
     const cashRows = [['Date', 'Type', 'Reason', 'Amount (PKR)'], ...cashItems.map((entry) => [entry.date || entry.createdAt || '', entry.type === 'opening' ? 'Opening balance' : entry.type === 'deduction' ? 'Deduction' : 'Addition', entry.reason || '', Number(entry.amount) || 0])];
-    const offTimeItems = offTimes.filter((record) => dateIsInRange(record.date, range) && attendanceStatus(attendance[record.date]?.[record.userId]) === 'present');
+    const offTimeItems = offTimes.filter((record) => dateIsInRange(record.date, range) && ['present', 'short leave'].includes(attendanceStatus(attendance[record.date]?.[record.userId])));
     const offTimeRows = [['Date', 'Team member', 'Departure time', 'Break start', 'Break end'], ...offTimeItems.flatMap((record) => {
       const name = byId[record.userId]?.name || 'Removed member';
       return record.breaks?.length ? record.breaks.map((item) => [record.date, name, record.departureTime || '', item.start || '', item.end || '']) : [[record.date, name, record.departureTime || '', '', '']];
@@ -713,6 +739,9 @@ function TeamManager({ onSignOut }) {
       ['Equipment records', equipment.length],
       ['Equipment quantity available', availableEquipment],
       ['Equipment quantity in use', inUseEquipment],
+      ['OFFICE EQUIPMENT', ''],
+      ['Office equipment records', officeEquipment.length],
+      ['Office equipment total quantity', officeEquipmentTotal],
       ['OFFICE CASH', ''],
       ['Office cash balance (PKR)', cashBalance],
       ['Office cash transactions in period', cashItems.length],
@@ -733,6 +762,7 @@ function TeamManager({ onSignOut }) {
       { name: 'Demand requests', rows: demandRows },
       { name: 'Laptop register', rows: laptopRows },
       { name: 'IT equipment', rows: equipmentRows },
+      { name: 'Office equipment', rows: officeEquipmentRows },
       { name: 'Office cash', rows: cashRows },
       { name: 'Off time and breaks', rows: offTimeRows },
     ]);
@@ -747,11 +777,12 @@ function TeamManager({ onSignOut }) {
     { id: 'dues', label: 'Dues & payments', icon: Wallet, badge: outstanding.length || null },
     { id: 'expenses', label: 'Other bills / expenses', icon: Banknote },
     { id: 'it-equipment', label: 'IT Equipment', icon: Boxes },
+    { id: 'office-equipment', label: 'Office Equipment', icon: ClipboardList },
     { id: 'demands', label: 'Demands', icon: ClipboardList },
     { id: 'laptops', label: 'Laptop register', icon: Laptop },
     { id: 'settings', label: 'Settings', icon: Settings2 },
   ];
-  const tabTitles = { overview: 'Overview', attendance: 'Attendance', 'office-cash': 'Office cash', 'off-time': 'Off time & breaks', dues: 'Dues & payments', expenses: 'Other bills / expenses', 'it-equipment': 'IT Equipment', demands: 'Demand requests', laptops: 'Laptop register', settings: 'Settings' };
+  const tabTitles = { overview: 'Overview', attendance: 'Attendance', 'office-cash': 'Office cash', 'off-time': 'Off time & breaks', dues: 'Dues & payments', expenses: 'Other bills / expenses', 'it-equipment': 'IT Equipment', 'office-equipment': 'Office Equipment', demands: 'Demand requests', laptops: 'Laptop register', settings: 'Settings' };
 
   return <div className="app-shell">
     <aside className="sidebar">
@@ -826,11 +857,11 @@ function TeamManager({ onSignOut }) {
         </>}
 
         {activeTab === 'off-time' && <>
-          <div className="welcome-row page-title-row"><div><div className="eyebrow">TEAM MANAGEMENT · DAILY TIMING</div><h1>Departure time & breaks</h1><p className="page-subtitle">Only people marked Present for this date can have departure and break times.</p></div><label className="field off-time-date"><span>Work date</span><input type="date" value={offTimeDate} onChange={(event) => setOffTimeDate(event.target.value)} /></label></div>
-          <div className="stats-grid dues-stats"><StatCard label="Present members" value={offTimePresentUsers.length} note="Marked present for this date" icon={Users} tone="green" /><StatCard label="Departure recorded" value={selectedDayOffTimes.filter((record) => record.departureTime).length} note={`For ${shortDate(offTimeDate, { month: 'short', day: 'numeric' })}`} icon={LogOut} tone="blue" /><StatCard label="Breaks logged" value={selectedDayOffTimes.reduce((total, record) => total + (record.breaks?.length || 0), 0)} note="Breaks saved for this date" icon={Coffee} tone="violet" /><StatCard label="Daily records" value={selectedDayOffTimes.length} note="Present members with timings" icon={Clock3} tone="amber" /></div>
+          <div className="welcome-row page-title-row"><div><div className="eyebrow">TEAM MANAGEMENT · DAILY TIMING</div><h1>Departure time & breaks</h1><p className="page-subtitle">People marked Present or Short Leave for this date can have departure and break times.</p></div><label className="field off-time-date"><span>Work date</span><input type="date" value={offTimeDate} onChange={(event) => setOffTimeDate(event.target.value)} /></label></div>
+          <div className="stats-grid dues-stats"><StatCard label="Eligible members" value={offTimeEligibleUsers.length} note="Present or short leave today" icon={Users} tone="green" /><StatCard label="Departure recorded" value={selectedDayOffTimes.filter((record) => record.departureTime).length} note={`For ${shortDate(offTimeDate, { month: 'short', day: 'numeric' })}`} icon={LogOut} tone="blue" /><StatCard label="Breaks logged" value={selectedDayOffTimes.reduce((total, record) => total + (record.breaks?.length || 0), 0)} note="Breaks saved for this date" icon={Coffee} tone="violet" /><StatCard label="Daily records" value={selectedDayOffTimes.length} note="Eligible members with timings" icon={Clock3} tone="amber" /></div>
           <section className="panel ledger-panel"><div className="panel-heading ledger-heading"><div><span className="section-kicker">TEAM TIMINGS</span><h2>{shortDate(offTimeDate, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })}</h2></div></div>
             {offTimeDateLocked && <div className="settings-footnote attendance-lock-note"><ShieldCheck size={15} /><span>This week is closed. Departure and break records are read only.</span></div>}
-            {offTimePresentUsers.length ? <div className="table-scroll"><table><thead><tr><th>TEAM MEMBER</th><th>DEPARTURE</th><th>BREAK DETAILS</th><th>ACTIONS</th></tr></thead><tbody>{offTimePresentUsers.map((member, index) => { const record = selectedDayOffTimes.find((item) => item.userId === member.id); const breakText = record?.breaks?.map((item) => `${item.start || '—'} to ${item.end || '—'}`).join(' · ') || 'No breaks recorded'; return <tr key={member.id}><td><span className="person-cell"><Avatar name={member.name} index={index} small /><span><b>{member.name}</b><small>{member.role}{member.active === false ? ' · Former member' : ''}</small></span></span></td><td>{record?.departureTime || 'Not recorded'}</td><td className="off-time-breaks">{breakText}</td><td>{offTimeDateLocked ? <span className="status-pill status-unpaid"><ShieldCheck size={13} /> Locked</span> : <button className="button button-quiet button-small" onClick={() => openOffTimeModal(member, record || null)}><Pencil size={13} /> {record ? 'Edit times' : 'Add times'}</button>}</td></tr>; })}</tbody></table></div> : <EmptyState icon={Users} title="No one marked present for this date" description="Only team members with a Present status can add departure and break times; WFH, short leave, leave, and absent members are not listed." action={<button className="button button-primary button-small" onClick={() => { setSelectedDate(offTimeDate); setActiveTab('attendance'); }}><CalendarDays size={15} /> Go to attendance</button>} />}
+            {offTimeEligibleUsers.length ? <div className="table-scroll"><table><thead><tr><th>TEAM MEMBER</th><th>DEPARTURE</th><th>BREAK DETAILS</th><th>ACTIONS</th></tr></thead><tbody>{offTimeEligibleUsers.map((member, index) => { const record = selectedDayOffTimes.find((item) => item.userId === member.id); const breakText = record?.breaks?.map((item) => `${item.start || '—'} to ${item.end || '—'}`).join(' · ') || 'No breaks recorded'; return <tr key={member.id}><td><span className="person-cell"><Avatar name={member.name} index={index} small /><span><b>{member.name}</b><small>{member.role} · {attendanceStatusLabel(offTimeAttendance[member.id])}{member.active === false ? ' · Former member' : ''}</small></span></span></td><td>{record?.departureTime || 'Not recorded'}</td><td className="off-time-breaks">{breakText}</td><td>{offTimeDateLocked ? <span className="status-pill status-unpaid"><ShieldCheck size={13} /> Locked</span> : <button className="button button-quiet button-small" onClick={() => openOffTimeModal(member, record || null)}><Pencil size={13} /> {record ? 'Edit times' : 'Add times'}</button>}</td></tr>; })}</tbody></table></div> : <EmptyState icon={Users} title="No eligible members for this date" description="Only members marked Present or Short Leave can add departure and break times; WFH, leave, and absent members are not listed." action={<button className="button button-primary button-small" onClick={() => { setSelectedDate(offTimeDate); setActiveTab('attendance'); }}><CalendarDays size={15} /> Go to attendance</button>} />}
             <div className="ledger-footer"><span>Selected day: {shortDate(offTimeDate)}</span><span>Each present person can have multiple break periods.</span></div></section>
         </>}
 
@@ -861,6 +892,14 @@ function TeamManager({ onSignOut }) {
             {equipment.length > 0 && <div className="ledger-footer"><span>{filteredEquipment.length} of {equipment.length} records · {equipmentTotal} total units</span><span>Edit a row to update its details or status</span></div>}</section>
         </>}
 
+        {activeTab === 'office-equipment' && <>
+          <div className="welcome-row page-title-row"><div><div className="eyebrow">WORKPLACE INVENTORY</div><h1>Office Equipment</h1><p className="page-subtitle">Keep track of furniture, kitchen items, and other shared office supplies.</p></div><div className="title-actions"><button className="button button-quiet" onClick={() => printReport('office-equipment')}><Printer size={16} /> Save as PDF</button><button className="button button-quiet" onClick={exportOfficeEquipment}><Download size={16} /> Export Excel</button><button className="button button-primary" onClick={() => openOfficeEquipmentModal()}><Plus size={16} /> Add item</button></div></div>
+          <div className="stats-grid dues-stats equipment-stats"><StatCard label="Total quantity" value={officeEquipmentTotal} note={`${officeEquipment.length} inventory records`} icon={Boxes} tone="green" /><StatCard label="Available" value={officeEquipment.filter((item) => item.status !== 'in-use').reduce((sum, item) => sum + Number(item.quantity || 0), 0)} note="Ready for use" icon={CheckCheck} tone="blue" /><StatCard label="In use" value={officeEquipment.filter((item) => item.status === 'in-use').reduce((sum, item) => sum + Number(item.quantity || 0), 0)} note="Currently in the office" icon={ClipboardList} tone="violet" /><StatCard label="Categories" value={officeEquipmentCategoriesCount} note="Item types in this register" icon={Wallet} tone="amber" /></div>
+          <section className="panel ledger-panel equipment-panel"><div className="panel-heading ledger-heading"><div><span className="section-kicker">OFFICE INVENTORY</span><h2>Furniture & supplies register</h2></div><div className="ledger-actions"><label className="search-box"><Search size={15} /><input placeholder="Search items, category, location" value={searchTerm} onChange={(event) => setSearchTerm(event.target.value)} /></label><button className="button button-primary button-small" onClick={() => openOfficeEquipmentModal()}><Plus size={15} /> Add item</button></div></div>
+            {filteredOfficeEquipment.length ? <div className="table-scroll"><table><thead><tr><th>ITEM</th><th>CATEGORY</th><th>DETAILS</th><th>QUANTITY</th><th>STATUS</th><th>LOCATION / ASSIGNED TO</th><th>ASSET TAG</th><th>NOTES</th><th>ACTIONS</th></tr></thead><tbody>{filteredOfficeEquipment.map((item) => <tr key={item.id}><td><b>{item.name}</b></td><td><span className="category-chip">{item.category}</span></td><td>{item.details || '—'}</td><td className="equipment-quantity">{item.quantity}</td><td><span className={`equipment-state ${item.status === 'in-use' ? 'equipment-in-use' : 'equipment-available'}`}><i />{item.status === 'in-use' ? 'In use' : 'Available'}</span></td><td>{item.assignedTo || '—'}</td><td>{item.serial || '—'}</td><td className="equipment-notes-cell">{item.notes || '—'}</td><td className="row-actions"><button className="row-menu" title="Edit office equipment" aria-label={`Edit ${item.name}`} onClick={() => openOfficeEquipmentModal(item)}><Pencil size={14} /></button><button className="row-menu" title="Remove office equipment" aria-label={`Remove ${item.name}`} onClick={() => removeOfficeEquipment(item)}><X size={15} /></button></td></tr>)}</tbody></table></div> : <EmptyState icon={Boxes} title={searchTerm ? 'No matching items' : 'No office equipment yet'} description={searchTerm ? 'Try a different item, category, or location.' : 'Add chairs, tables, mugs, storage, and other shared office items.'} action={!searchTerm && <button className="button button-primary button-small" onClick={() => openOfficeEquipmentModal()}><Plus size={15} /> Add office item</button>} />}
+            {officeEquipment.length > 0 && <div className="ledger-footer"><span>{filteredOfficeEquipment.length} of {officeEquipment.length} records · {officeEquipmentTotal} total units</span><span>Edit a row to update details, location, or status</span></div>}</section>
+        </>}
+
         {activeTab === 'demands' && <>
           <div className="welcome-row page-title-row"><div><div className="eyebrow">TEAM REQUESTS</div><h1>Demand requests</h1><p className="page-subtitle">Track what the team needs, approval decisions, and what has been given.</p></div><div className="title-actions"><button className="button button-quiet" onClick={() => printReport('demand-requests')}><Printer size={16} /> Save as PDF</button><button className="button button-quiet" onClick={exportDemands}><Download size={16} /> Export Excel</button><button className="button button-primary" disabled={!activeUsers.length} onClick={() => openDemandModal()}><Plus size={16} /> Add a demand</button></div></div>
           <div className="stats-grid dues-stats demand-stats"><StatCard label="Total demands" value={demands.length} note="All team requests" icon={ClipboardList} tone="green" /><StatCard label="Approved" value={demands.filter((item) => item.approvalStatus === 'approved').length} note="Approved requests" icon={CheckCheck} tone="blue" /><StatCard label="Not approved" value={demands.filter((item) => item.approvalStatus !== 'approved').length} note="Awaiting or declined" icon={X} tone="amber" /><StatCard label="Given" value={demands.filter((item) => item.fulfillmentStatus === 'given').length} note="Requests fulfilled" icon={Boxes} tone="violet" /></div>
@@ -883,7 +922,7 @@ function TeamManager({ onSignOut }) {
             })}</tbody></table></div> : <EmptyState icon={Users} title="No members yet" description="Add your first member to start tracking the team." action={<button className="button button-primary button-small" onClick={() => openUserModal()}><Plus size={15} /> Add a member</button>} />}
             <div className="settings-footnote"><ShieldCheck size={15} /><span>Removing someone hides them from new attendance and laptop lists. Their existing attendance and dues history stays saved.</span></div>
           </section>
-          <section className="panel export-panel"><div className="panel-heading"><div><span className="section-kicker">COMPANY REPORT</span><h2>Download all website data</h2></div><span className="export-note-icon"><Download size={17} /></span></div><p className="export-description">One Excel workbook with a summary, members, attendance, member dues, other bills/expenses, demands, laptop register, and IT equipment.</p><div className="export-controls"><label className="field"><span>Time period</span><select value={exportRangeType} onChange={(e) => setExportRangeType(e.target.value)}><option value="overall">Overall · all dates</option><option value="month">Choose a month</option><option value="week">Choose a week</option></select></label>{exportRangeType === 'month' && <label className="field"><span>Month</span><input type="month" value={exportMonth} onChange={(e) => setExportMonth(e.target.value)} /></label>}{exportRangeType === 'week' && <label className="field"><span>Any day in the week</span><input type="date" value={exportWeekDate} onChange={(e) => setExportWeekDate(e.target.value)} /></label>}<div className="export-range-caption">Selected: {getReportRange(exportRangeType, exportMonth, exportWeekDate).label}</div><button className="button button-primary" onClick={exportAllData}><Download size={16} /> Download full Excel workbook</button></div><div className="settings-footnote"><CalendarDays size={15} /><span>Month and week selections filter dated attendance, dues, expenses, and demand requests. Member profiles, the current laptop register, and IT equipment are included as snapshots.</span></div></section>
+          <section className="panel export-panel"><div className="panel-heading"><div><span className="section-kicker">COMPANY REPORT</span><h2>Download all website data</h2></div><span className="export-note-icon"><Download size={17} /></span></div><p className="export-description">One Excel workbook with a summary, members, attendance, member dues, other bills/expenses, demands, laptop register, and equipment registers.</p><div className="export-controls"><label className="field"><span>Time period</span><select value={exportRangeType} onChange={(e) => setExportRangeType(e.target.value)}><option value="overall">Overall · all dates</option><option value="month">Choose a month</option><option value="week">Choose a week</option></select></label>{exportRangeType === 'month' && <label className="field"><span>Month</span><input type="month" value={exportMonth} onChange={(e) => setExportMonth(e.target.value)} /></label>}{exportRangeType === 'week' && <label className="field"><span>Any day in the week</span><input type="date" value={exportWeekDate} onChange={(e) => setExportWeekDate(e.target.value)} /></label>}<div className="export-range-caption">Selected: {getReportRange(exportRangeType, exportMonth, exportWeekDate).label}</div><button className="button button-primary" onClick={exportAllData}><Download size={16} /> Download full Excel workbook</button></div><div className="settings-footnote"><CalendarDays size={15} /><span>Month and week selections filter dated attendance, dues, expenses, and demand requests. Member profiles, the current laptop register, IT equipment, and office equipment are included as snapshots.</span></div></section>
         </>}
 
         {activeTab === 'laptops' && <>
@@ -898,16 +937,17 @@ function TeamManager({ onSignOut }) {
         </>}
       </div>
     </main>
-    {printMode && <PrintSheet activeTab={activeTab} selectedMonth={selectedMonth} users={users} attendance={attendance} dues={dues} expenses={expenses} laptops={laptops} equipment={equipment} demands={demands} />}
+    {printMode && <PrintSheet activeTab={activeTab} selectedMonth={selectedMonth} users={users} attendance={attendance} dues={dues} expenses={expenses} laptops={laptops} equipment={equipment} officeEquipment={officeEquipment} demands={demands} />}
     {modal === 'user' && <UserModal user={editingUser} onClose={closeModal} onSave={saveUser} />}
     {modal === 'due' && <DueModal users={users} due={editingDue} onClose={closeModal} onSave={saveDue} />}
     {modal === 'expense' && <ExpenseModal expense={editingExpense} onClose={closeModal} onSave={saveExpense} />}
     {modal === 'equipment' && <EquipmentModal item={editingEquipment} onClose={closeModal} onSave={saveEquipment} />}
+    {modal === 'office-equipment' && <EquipmentModal item={editingOfficeEquipment} office onClose={closeModal} onSave={saveOfficeEquipment} />}
     {modal === 'demand' && <DemandModal demand={editingDemand} users={users} onClose={closeModal} onSave={saveDemand} />}
     {(modal === 'cash' || modal === 'cash-opening') && <CashEntryModal initialType={modal === 'cash-opening' ? 'opening' : 'addition'} openingExists={cashEntries.some((entry) => entry.type === 'opening')} onClose={closeModal} onSave={saveCashEntry} />}
     {modal === 'offTime' && editingOffTime && <OffTimeModal user={editingOffTime.user} date={offTimeDate} record={editingOffTime.record} locked={offTimeDateLocked} onClose={closeModal} onSave={saveOffTime} />}
     {notice && <div className="toast"><span><Check size={14} /></span>{notice}</div>}
-    <button className="mobile-add" aria-label={activeTab === 'office-cash' ? 'Add cash record' : activeTab === 'off-time' ? 'Add departure and break times' : activeTab === 'it-equipment' ? 'Add equipment' : activeTab === 'demands' ? 'Add a demand' : 'Add a team member'} onClick={() => activeTab === 'office-cash' ? openCashModal() : activeTab === 'off-time' ? (activeUsers[0] ? openOffTimeModal(activeUsers[0]) : openUserModal()) : activeTab === 'it-equipment' ? openEquipmentModal() : activeTab === 'demands' ? (activeUsers.length ? openDemandModal() : openUserModal()) : openUserModal()}><Plus size={22} /></button>
+    <button className="mobile-add" aria-label={activeTab === 'office-cash' ? 'Add cash record' : activeTab === 'off-time' ? 'Add departure and break times' : activeTab === 'it-equipment' ? 'Add equipment' : activeTab === 'office-equipment' ? 'Add office equipment' : activeTab === 'demands' ? 'Add a demand' : 'Add a team member'} onClick={() => activeTab === 'office-cash' ? openCashModal() : activeTab === 'off-time' ? (activeUsers[0] ? openOffTimeModal(activeUsers[0]) : openUserModal()) : activeTab === 'it-equipment' ? openEquipmentModal() : activeTab === 'office-equipment' ? openOfficeEquipmentModal() : activeTab === 'demands' ? (activeUsers.length ? openDemandModal() : openUserModal()) : openUserModal()}><Plus size={22} /></button>
   </div>;
 }
 
@@ -971,8 +1011,8 @@ function MemberAttendance({ users, allUsers, statuses, onSetStatus, locked, empt
   })}</div>;
 }
 
-function PrintSheet({ activeTab, selectedMonth, users, attendance, dues, expenses, laptops, equipment, demands }) {
-  const headings = { attendance: 'Monthly attendance report', dues: 'Dues and payments summary', expenses: 'Other bills and expenses', laptops: 'Laptop register', 'it-equipment': 'IT equipment register', demands: 'Demand requests', overview: 'Team overview' };
+function PrintSheet({ activeTab, selectedMonth, users, attendance, dues, expenses, laptops, equipment, officeEquipment, demands }) {
+  const headings = { attendance: 'Monthly attendance report', dues: 'Dues and payments summary', expenses: 'Other bills and expenses', laptops: 'Laptop register', 'it-equipment': 'IT equipment register', 'office-equipment': 'Office equipment register', demands: 'Demand requests', overview: 'Team overview' };
   const monthDays = activeTab === 'attendance' ? Array.from({ length: new Date(Number(selectedMonth.slice(0, 4)), Number(selectedMonth.slice(5, 7)), 0).getDate() }, (_, i) => `${selectedMonth}-${pad(i + 1)}`) : [];
   const userById = Object.fromEntries(users.map((user) => [user.id, user]));
   let columns = [];
@@ -994,6 +1034,9 @@ function PrintSheet({ activeTab, selectedMonth, users, attendance, dues, expense
   } else if (activeTab === 'it-equipment') {
     columns = ['Equipment', 'Category', 'Details / model', 'Quantity', 'Status', 'Assigned to', 'Serial / asset tag', 'Notes'];
     rows = equipment.map((item) => [item.name, item.category, item.details || '', item.quantity, item.status === 'in-use' ? 'In use' : 'Available', item.assignedTo || '', item.serial || '', item.notes || '']);
+  } else if (activeTab === 'office-equipment') {
+    columns = ['Item', 'Category', 'Details', 'Quantity', 'Status', 'Location / assigned to', 'Asset tag', 'Notes'];
+    rows = officeEquipment.map((item) => [item.name, item.category, item.details || '', item.quantity, item.status === 'in-use' ? 'In use' : 'Available', item.assignedTo || '', item.serial || '', item.notes || '']);
   } else if (activeTab === 'demands') {
     columns = ['Request date', 'Team member', 'Demand / item', 'Quantity', 'Details / reason', 'Approval', 'Given'];
     rows = demands.map((demand) => [shortDate(demand.requestedAt || demand.createdAt), userById[demand.userId]?.name || 'Removed member', demand.title, Number(demand.quantity) || 1, demand.details || '', demand.approvalStatus === 'approved' ? 'Approved' : 'Not approved', demand.fulfillmentStatus === 'given' ? 'Given' : 'Not given']);

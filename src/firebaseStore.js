@@ -15,6 +15,7 @@ const collectionNames = {
   laptops: 'laptops',
   expenses: 'expenses',
   equipment: 'equipment',
+  officeEquipment: 'office-equipment',
   demands: 'demands',
   cashLedger: 'office-cash',
   offTime: 'off-time',
