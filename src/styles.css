@@ -84,6 +84,9 @@ h1 { margin-bottom: 7px; color: #252e27; font-size: clamp(23px, 2.2vw, 29px); fo
 .button-soft:hover:not(:disabled) { background: #eaf1e9; }
 .button-small { min-height: 32px; padding: 0 11px; border-radius: 7px; font-size: 11px; }
 .title-actions { display: flex; gap: 8px; }
+.record-month-picker { display: flex; flex: 0 0 auto; align-items: center; gap: 6px; }
+.record-month-picker .month-picker { height: 38px; }
+.record-month-picker .month-picker input { width: 125px; font-size: 12px; }
 
 .stats-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 13px; margin-bottom: 17px; }
 .stat-card { min-height: 136px; padding: 15px 16px 13px; border: 1px solid #e9ece6; border-radius: 11px; background: #fff; }
@@ -738,6 +741,7 @@ tr:last-child td { border-bottom: 0; }
   .page-title-row { align-items: flex-start; flex-direction: column; gap: 13px; }
   .title-actions { width: 100%; flex-wrap: wrap; }
   .title-actions > .button { min-width: 0; flex: 1 1 auto; }
+  .record-month-picker { flex: 1 0 100%; justify-content: flex-start; }
   h1 { overflow-wrap: anywhere; font-size: clamp(23px, 6vw, 28px); }
   .page-subtitle { max-width: 100%; font-size: 12px; line-height: 1.5; }
   .stats-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; margin-bottom: 12px; }
