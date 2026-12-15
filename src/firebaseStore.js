@@ -19,6 +19,7 @@ const collectionNames = {
   demands: 'demands',
   cashLedger: 'office-cash',
   offTime: 'off-time',
+  leaves: 'leaves',
 };
 
 function normalizeAttendanceRecord(value) {

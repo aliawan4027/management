@@ -538,6 +538,48 @@ tr:last-child td { border-bottom: 0; }
 }
 
 .signin-page { display: grid; min-height: 100vh; place-content: center; padding: 42px 24px 20px; background: radial-gradient(ellipse at 14% 14%, #e8f0e8 0, transparent 38%), radial-gradient(ellipse at 91% 87%, #e6eff1 0, transparent 32%), #f5f7f3; }
+.field textarea { width: 100%; min-height: 88px; resize: vertical; border: 1px solid #e2e8e0; border-radius: 9px; padding: 10px 11px; background: #fff; color: #26332b; font: inherit; line-height: 1.5; }
+.field textarea:focus { outline: 2px solid rgb(56 92 71 / 18%); border-color: #789780; }
+.cash-overview-balance { display: grid; gap: 5px; padding: 12px 0 13px; border-bottom: 1px solid #edf0eb; }
+.cash-overview-balance > span { color: #839087; font-size: 12px; }
+.cash-overview-balance > b { color: #263b2d; font: 750 23px/1.2 'Manrope', sans-serif; letter-spacing: -.6px; }
+.cash-overview-balance > div { display: flex; flex-wrap: wrap; gap: 8px 14px; font-size: 11px; font-weight: 650; }
+.cash-added { color: #53805c; }
+.cash-deducted { color: #a97838; }
+.cash-recent-list { display: grid; }
+.cash-recent-row { display: grid; grid-template-columns: 26px minmax(0, 1fr) auto; align-items: center; gap: 9px; min-height: 49px; border-bottom: 1px solid #f0f2ef; }
+.cash-recent-icon { display: grid; width: 24px; height: 24px; place-items: center; border-radius: 8px; background: #eef5ef; color: #53805c; font-weight: 700; }
+.cash-recent-icon.cash-recent-out { background: #fbf3e8; color: #a97838; }
+.cash-recent-row > span:nth-child(2) { display: grid; min-width: 0; gap: 2px; }
+.cash-recent-row b { overflow: hidden; color: #34443a; font-size: 11px; font-weight: 650; text-overflow: ellipsis; white-space: nowrap; }
+.cash-recent-row small { color: #909990; font-size: 10px; }
+.cash-recent-row strong { font-size: 11px; white-space: nowrap; }
+.cash-overview-panel .view-all-link { margin-top: 8px; }
+.leave-approval { display: inline-flex; align-items: center; gap: 6px; color: #7d887e; font-size: 11px; white-space: nowrap; }
+.leave-approval input { width: 15px; height: 15px; accent-color: #467451; }
+.leave-approval .approval-done { color: #47734f; font-weight: 650; }
+.leave-reason-cell { min-width: 180px; max-width: 300px; white-space: normal; }
+.dues-invoice-print { break-inside: avoid; }
+.dues-invoice-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; margin-top: 14px; }
+.dues-invoice-card { overflow: hidden; border: 1px solid #dfe5dc; border-radius: 10px; break-inside: avoid; }
+.dues-invoice-card > header { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; padding: 13px 14px; background: #f5f7f3; }
+.dues-invoice-card > header div { display: grid; gap: 3px; }
+.dues-invoice-card > header span { color: #7b8c7d; font-size: 9px; font-weight: 700; letter-spacing: 1px; text-transform: uppercase; }
+.dues-invoice-card > header h2 { margin: 0; color: #25362b; font: 750 17px/1.2 'Manrope', sans-serif; }
+.dues-invoice-card > header small, .dues-invoice-card > header > b { color: #788278; font-size: 10px; }
+.dues-invoice-card table { margin: 0; }
+.dues-invoice-card th, .dues-invoice-card td { font-size: 9px !important; }
+.invoice-subtotal { display: flex; justify-content: space-between; padding: 11px 14px; border-top: 1px solid #e6eae4; color: #3d4b40; font-size: 11px; }
+.invoice-subtotal b { color: #263b2d; font-size: 13px; }
+.invoice-empty { margin: 24px 0; color: #788278; }
+@media print {
+  .dues-invoice-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
+  .dues-invoice-card { margin-bottom: 0; }
+}
+@media (max-width: 700px) {
+  .dues-invoice-grid { grid-template-columns: 1fr; }
+  .cash-recent-row { grid-template-columns: 24px minmax(0, 1fr) auto; }
+}
 .signin-loading { padding: 38px 46px; border: 1px solid #e7ebe4; border-radius: 14px; background: #fff; color: #58705a; font-size: 14px; font-weight: 600; box-shadow: 0 16px 45px rgb(36 54 38 / 8%); }
 .signin-card { display: grid; grid-template-columns: minmax(0, 1.08fr) minmax(370px, .92fr); width: min(100%, 1040px); min-height: 590px; overflow: hidden; border: 1px solid #e4e9e2; border-radius: 18px; background: #fff; box-shadow: 0 24px 70px rgb(33 55 40 / 12%); }
 .signin-brand { display: flex; flex-direction: column; justify-content: center; gap: 25px; padding: 45px; background: linear-gradient(145deg, #244f51, #183a4c 68%, #1c3246); }
