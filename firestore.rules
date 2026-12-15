@@ -84,7 +84,7 @@ service cloud.firestore {
             && expenseWeekIsOpen(resource.data)
             && (request.method == 'delete'
               || (hasValidExpenseDate(request.resource.data)
-                && expenseWeekIsOpen(request.resource.data))))
+                && expenseWeekIsOpen(request.resource.data)))))
         && (bucket != 'off-time'
           || (isOffTimeRecord(resource.data)
             && hasValidAttendanceDate(resource.data)
