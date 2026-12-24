@@ -23,8 +23,9 @@ const collectionNames = {
 };
 
 function normalizeAttendanceRecord(value) {
-  const record = typeof value === 'string' ? { status: value } : (value || {});
-  return { ...record, status: record.status === 'late' ? 'leave' : record.status };
+  const record = typeof value === 'string' ? { status: value } : { ...(value || {}) };
+  const status = record.status === 'late' ? 'leave' : record.status === 'very late' ? 'present' : record.status;
+  return { ...record, status };
 }
 
 function recordsFor(bucket, value) {

@@ -887,3 +887,10 @@ tr:last-child td { border-bottom: 0; }
   .roster-panel .attendance-row { column-gap: 5px; }
   .attendance-state { gap: 4px; }
 }
+
+.hours-period-cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; padding: 16px 18px 0; }
+.hours-period-cards > div { display: grid; gap: 5px; padding: 13px 15px; border: 1px solid #e8ece5; border-radius: 9px; background: #f9fbf8; }
+.hours-period-cards span { color: #758276; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; }
+.hours-period-cards b { color: #354639; font-size: 14px; }
+.hours-period-cards small { color: #9ca39b; font-size: 11px; }
+@media (max-width: 560px) { .hours-period-cards { grid-template-columns: minmax(0, 1fr); padding-right: 13px; padding-left: 13px; } }
