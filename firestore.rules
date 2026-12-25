@@ -27,11 +27,10 @@ service cloud.firestore {
       return timestamp.date(int(parts[0]), int(parts[1]), int(parts[2]));
     }
 
-    function dateIsInCurrentWeek(data) {
+    function dateIsInCurrentMonth(data) {
       let localNow = request.time + duration.value(5, 'h');
-      let monday = localNow.date() - duration.value((localNow.dayOfWeek() + 5) % 7, 'd');
       let date = attendanceDate(data);
-      return date >= monday && date < monday + duration.value(7, 'd');
+      return date.year() == localNow.year() && date.month() == localNow.month();
     }
 
     function expenseWeekIsOpen(data) {
@@ -62,7 +61,7 @@ service cloud.firestore {
       allow create: if (canAccessWorkspace()
           && (bucket != 'attendance' || (isAttendanceRecord(request.resource.data) && hasValidAttendanceDate(request.resource.data)))
           // Allow well-formed creates from first-login local-data migration, including older dates.
-          // The app prevents new entries on closed weeks; updates/deletes below enforce the lock.
+          // The app prevents new entries on closed months; updates/deletes below enforce the lock.
           && (bucket != 'off-time' || (isOffTimeRecord(request.resource.data)
             && hasValidAttendanceDate(request.resource.data))));
 
@@ -74,7 +73,7 @@ service cloud.firestore {
         && (bucket != 'attendance'
           || (isAttendanceRecord(resource.data)
             && hasValidAttendanceDate(resource.data)
-            && dateIsInCurrentWeek(resource.data)
+            && dateIsInCurrentMonth(resource.data)
             && (request.method == 'delete'
               || (isAttendanceRecord(request.resource.data)
                 && request.resource.data.date == resource.data.date
@@ -88,7 +87,7 @@ service cloud.firestore {
         && (bucket != 'off-time'
           || (isOffTimeRecord(resource.data)
             && hasValidAttendanceDate(resource.data)
-            && dateIsInCurrentWeek(resource.data)
+            && dateIsInCurrentMonth(resource.data)
             && (request.method == 'delete'
               || (isOffTimeRecord(request.resource.data)
                 && request.resource.data.date == resource.data.date
