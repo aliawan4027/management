@@ -1,7 +1,7 @@
 // Pure calculations. The caller supplies records and decides which period is closed.
 const karachiParts = new Intl.DateTimeFormat('en-CA', {
   timeZone: 'Asia/Karachi', year: 'numeric', month: '2-digit', day: '2-digit',
-  hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+  hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
 });
 
 function punchDateTime(timestamp) {
@@ -10,7 +10,10 @@ function punchDateTime(timestamp) {
   const instant = Date.parse(timestamp);
   if (!Number.isFinite(instant)) return null;
   const parts = Object.fromEntries(karachiParts.formatToParts(instant).map(({ type, value }) => [type, value]));
-  return { instant, date: `${parts.year}-${parts.month}-${parts.day}`, time: `${parts.hour}:${parts.minute}` };
+  return {
+    instant, date: `${parts.year}-${parts.month}-${parts.day}`, time: `${parts.hour}:${parts.minute}`,
+    secondsOfDay: Number(parts.hour) * 3600 + Number(parts.minute) * 60 + Number(parts.second),
+  };
 }
 
 export function pairPunches(timestamps, dayClosed) {
@@ -20,18 +23,44 @@ export function pairPunches(timestamps, dayClosed) {
     if (!punches.length || punch.instant - punches[punches.length - 1].instant > 120000) punches.push(punch);
   }
   if (!punches.length) return null;
-  const arrivalTime = punches[0].time;
-  const hasDeparture = dayClosed && punches.length >= 2 && punches.length % 2 === 0;
-  const middle = punches.slice(1, hasDeparture ? -1 : undefined);
-  const breaks = [];
-  for (let i = 0; i + 1 < middle.length; i += 2) {
-    breaks.push({ start: middle[i].time, end: middle[i + 1].time });
-  }
-  const needsReview = dayClosed && !hasDeparture;
-  return {
-    status: 'present', arrivalTime, departureTime: hasDeparture ? punches[punches.length - 1].time : '',
-    breaks, needsReview, inProgress: !dayClosed, openBreak: middle.length % 2 !== 0,
+  const result = {
+    status: 'present', arrivalTime: punches[0].time, departureTime: '', breaks: [],
+    needsReview: false, inProgress: !dayClosed, openBreak: false,
   };
+  if (punches.length === 1) {
+    result.needsReview = dayClosed;
+    return result;
+  }
+
+  const second = punches[1];
+  if (second.secondsOfDay < 12 * 3600) {
+    result.needsReview = true;
+    result.inProgress = false;
+    return result;
+  }
+  if (second.secondsOfDay > 15 * 3600) {
+    result.departureTime = second.time;
+    result.needsReview = punches.length > 2;
+    result.inProgress = false;
+    return result;
+  }
+
+  const third = punches[2];
+  result.breaks.push({ start: second.time, end: third?.time || '' });
+  if (!third) {
+    result.openBreak = true;
+    result.needsReview = dayClosed;
+    return result;
+  }
+  const fourth = punches[3];
+  if (!fourth) {
+    result.needsReview = dayClosed;
+    return result;
+  }
+  result.departureTime = fourth.time;
+  result.needsReview = punches.length > 4;
+  result.inProgress = false;
+  return result;
 }
 
 // Returns a new view without changing any supplied records. Manual values win per day.
