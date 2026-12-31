@@ -10,6 +10,8 @@ import { onAuthStateChanged, signInWithEmailAndPassword, signOut as firebaseSign
 import companyLogo from './basegrid_logo_fun_banner.png';
 import { auth, FIREBASE_LOGIN_EMAIL } from './firebase.js';
 import { mergeLocalRecords, subscribeToBucket, unpackBucket, writeBucketDiff } from './firebaseStore.js';
+import { mergeAttendance } from './attendanceMerge.js';
+import { formatK50Sync, saveK50Mapping, useK50Data } from './k50Data.js';
 
 const LOGIN_USERNAME = import.meta.env.VITE_LOGIN_USERNAME || 'BaseGride';
 
@@ -499,6 +501,7 @@ function App() {
 }
 
 function TeamManager({ onSignOut }) {
+  const { logs: k50Logs, mappings: k50Mappings, lastSynced: k50LastSynced, unavailable: k50Unavailable } = useK50Data();
   const [users, setUsers, usersSync, usersError] = useFirebaseState('users', STORE.users, []);
   const [attendance, setAttendance, attendanceSync, attendanceError] = useFirebaseState('attendance', STORE.attendance, {});
   const [dues, setDues, duesSync, duesError] = useFirebaseState('dues', STORE.dues, []);
@@ -509,6 +512,19 @@ function TeamManager({ onSignOut }) {
   const [demands, setDemands, demandsSync, demandsError] = useFirebaseState('demands', STORE.demands, []);
   const [cashEntries, setCashEntries, cashSync, cashError] = useFirebaseState('cashLedger', STORE.cashLedger, []);
   const [offTimes, setOffTimes, offTimeSync, offTimeError] = useFirebaseState('offTime', STORE.offTime, []);
+  const [k50Clock, setK50Clock] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = window.setInterval(() => setK50Clock(Date.now()), 60000);
+    return () => window.clearInterval(timer);
+  }, []);
+  const k50Today = new Date(k50Clock + 5 * 60 * 60 * 1000).toISOString().slice(0, 10);
+  const k50View = useMemo(() => mergeAttendance({
+    logs: k50Unavailable ? [] : k50Logs,
+    mappings: k50Unavailable ? [] : k50Mappings,
+    attendance, offTimes, isDayClosed: (date) => date < k50Today,
+  }), [k50Logs, k50Mappings, k50Unavailable, attendance, offTimes, k50Today]);
+  const k50Ids = useMemo(() => [...new Set([...k50Logs.map((log) => String(log.k50UserId ?? '')), ...k50Mappings.map((mapping) => String(mapping.k50UserId ?? ''))])]
+    .filter((id) => id && !id.includes('/')).sort((a, b) => a.localeCompare(b, undefined, { numeric: true })), [k50Logs, k50Mappings]);
   const [leaves, setLeaves, leavesSync, leavesError] = useFirebaseState('leaves', STORE.leaves, []);
   const [activeTab, setActiveTab] = useState('overview');
   const [selectedDate, setSelectedDate] = useState(today());
@@ -548,9 +564,10 @@ function TeamManager({ onSignOut }) {
   const activeUsers = useMemo(() => users.filter((user) => user.active !== false), [users]);
   const selectedMonth = selectedDate.slice(0, 7);
   const dayAttendance = attendance[selectedDate] || {};
+  const attendancePageDay = k50View.attendance[selectedDate] || {};
   const todayAttendance = attendance[today()] || {};
   const outstanding = dues.filter((due) => due.status === 'unpaid');
-  const presentCount = activeUsers.filter((user) => attendanceStatus(dayAttendance[user.id]) === 'present').length;
+  const attendancePagePresentCount = activeUsers.filter((user) => attendanceStatus(attendancePageDay[user.id]) === 'present').length;
   const presentTodayCount = activeUsers.filter((user) => attendanceStatus(todayAttendance[user.id]) === 'present').length;
   const outCount = activeUsers.filter((user) => laptops[user.id] === 'out').length;
   const monthDues = dues.filter((due) => recordMonthOf(due.amountDate || due.dueDate || due.createdAt) === recordsMonth);
@@ -593,10 +610,10 @@ function TeamManager({ onSignOut }) {
     items.push({ entry, balance });
     return items;
   }, []).filter(({ entry }) => recordMonthOf(entry.date || entry.createdAt) === recordsMonth).reverse();
-  const offTimeAttendance = attendance[offTimeDate] || {};
+  const offTimeAttendance = k50View.attendance[offTimeDate] || {};
   const offTimeEligibleUsers = users.filter((user) => ['present', 'short leave'].includes(attendanceStatus(offTimeAttendance[user.id])));
   const selectedDayOffTimes = offTimeEligibleUsers.flatMap((member) => {
-    const record = offTimes.find((item) => item.date === offTimeDate && item.userId === member.id);
+    const record = k50View.offTimes.find((item) => item.date === offTimeDate && item.userId === member.id);
     const legacyArrival = attendance[offTimeDate]?.[member.id]?.arrivalTime;
     if (!record && !legacyArrival) return [];
     return [{ ...(record || { id: `${offTimeDate}__${member.id}`, date: offTimeDate, userId: member.id, breaks: [] }), arrivalTime: record?.arrivalTime ?? legacyArrival ?? '' }];
@@ -604,9 +621,9 @@ function TeamManager({ onSignOut }) {
   const offTimeMonth = offTimeDate.slice(0, 7);
   const offTimeWeekStart = weekStartDate(offTimeDate);
   const offTimeWeekEnd = dateOffset(offTimeWeekStart, 6);
-  const offTimeSummaryUsers = users.filter((member) => member.active !== false || offTimes.some((record) => record.userId === member.id && (record.date?.slice(0, 7) === offTimeMonth || (record.date >= offTimeWeekStart && record.date <= offTimeWeekEnd))));
+  const offTimeSummaryUsers = users.filter((member) => member.active !== false || k50View.offTimes.some((record) => record.userId === member.id && (record.date?.slice(0, 7) === offTimeMonth || (record.date >= offTimeWeekStart && record.date <= offTimeWeekEnd))));
   const offTimeSummary = offTimeSummaryUsers.map((member) => {
-    const eligibleLogs = offTimes.filter((record) => record.userId === member.id && ['present', 'short leave'].includes(attendanceStatus(attendance[record.date]?.[member.id]))).map((record) => withLegacyArrival(record, attendance));
+    const eligibleLogs = k50View.offTimes.filter((record) => record.userId === member.id && ['present', 'short leave'].includes(attendanceStatus(k50View.attendance[record.date]?.[member.id]))).map((record) => withLegacyArrival(record, attendance));
     const weekLogs = eligibleLogs.filter((record) => record.date >= offTimeWeekStart && record.date <= offTimeWeekEnd);
     const monthLogs = eligibleLogs.filter((record) => record.date?.slice(0, 7) === offTimeMonth);
     return { member, weekMinutes: weekLogs.reduce((sum, record) => sum + workedMinutes(record), 0), monthMinutes: monthLogs.reduce((sum, record) => sum + workedMinutes(record), 0), monthDays: monthLogs.filter((record) => workedMinutes(record) > 0).length };
@@ -637,7 +654,7 @@ function TeamManager({ onSignOut }) {
   const openCashModal = () => { setEditingUser(null); setEditingDue(null); setEditingExpense(null); setEditingEquipment(null); setEditingDemand(null); setModal('cash'); };
   const openOffTimeModal = (user, record = null) => {
     if (isMonthlyAttendanceLocked(offTimeDate)) { notify('This month is closed. Arrival, departure, and breaks can no longer be changed.'); return; }
-    if (!['present', 'short leave'].includes(attendanceStatus(attendance[offTimeDate]?.[user.id]))) { notify('Mark this team member Present or Short Leave first.'); return; }
+    if (!['present', 'short leave'].includes(attendanceStatus(k50View.attendance[offTimeDate]?.[user.id]))) { notify('Mark this team member Present or Short Leave first.'); return; }
     const legacyArrival = attendance[offTimeDate]?.[user.id]?.arrivalTime || '';
     setEditingOffTime({ user, record: { ...(record || {}), arrivalTime: record?.arrivalTime ?? legacyArrival } }); setModal('offTime');
   };
@@ -710,7 +727,7 @@ function TeamManager({ onSignOut }) {
   };
   const saveOffTime = async (record) => {
     if (isMonthlyAttendanceLocked(record.date)) { notify('This month is closed. Arrival, departure, and breaks can no longer be changed.'); return; }
-    if (!['present', 'short leave'].includes(attendanceStatus(attendance[record.date]?.[record.userId]))) { notify('Only team members marked Present or Short Leave can have departure and break times.'); return; }
+    if (!['present', 'short leave'].includes(attendanceStatus(k50View.attendance[record.date]?.[record.userId]))) { notify('Only team members marked Present or Short Leave can have departure and break times.'); return; }
     const saved = await setOffTimes((current) => current.some((item) => item.id === record.id)
       ? current.map((item) => item.id === record.id ? record : item)
       : [record, ...current]);
@@ -767,22 +784,22 @@ function TeamManager({ onSignOut }) {
     const days = new Date(year, month, 0).getDate();
     return Array.from({ length: days }, (_, i) => `${selectedMonth}-${pad(i + 1)}`);
   }, [selectedMonth]);
-  const selectedMonthRecords = monthDays.flatMap((date) => Object.entries(attendance[date] || {}).map(([userId, value]) => ({ date, userId, ...attendanceRecord(value) }))).filter((record) => record.status);
+  const selectedMonthRecords = monthDays.flatMap((date) => Object.entries(k50View.attendance[date] || {}).map(([userId, value]) => ({ date, userId, ...attendanceRecord(value) }))).filter((record) => record.status);
 
   const exportAttendance = () => {
-    const records = [['Date', 'Name', 'Role', 'Status']];
+    const records = [['Date', 'Name', 'Role', 'Status', 'Review']];
     const summary = [['Date', 'Present', 'Leave', 'Short leave', 'WFH', 'Absent', 'Not marked']];
     const archivedUsers = users.filter((user) => user.active === false);
     for (const date of monthDays) {
-      const dayUsers = [...activeUsers, ...archivedUsers.filter((user) => attendance[date]?.[user.id])];
+      const dayUsers = [...activeUsers, ...archivedUsers.filter((user) => k50View.attendance[date]?.[user.id])];
       for (const user of dayUsers) {
-        const record = attendanceRecord(attendance[date]?.[user.id]);
-        records.push([date, user.name, user.role, attendanceStatusLabel(record.status)]);
+        const record = attendanceRecord(k50View.attendance[date]?.[user.id]);
+        records.push([date, user.name, user.role, attendanceStatusLabel(record.status), record.needsReview ? 'Needs review' : '']);
       }
-      const statuses = dayUsers.map((user) => attendanceStatus(attendance[date]?.[user.id]) || '');
+      const statuses = dayUsers.map((user) => attendanceStatus(k50View.attendance[date]?.[user.id]) || '');
       summary.push([date, ...attendanceStatuses.map((status) => statuses.filter((value) => value === status).length), statuses.filter((value) => !value).length]);
     }
-    const people = [...activeUsers, ...archivedUsers.filter((user) => monthDays.some((date) => attendance[date]?.[user.id]))];
+    const people = [...activeUsers, ...archivedUsers.filter((user) => monthDays.some((date) => k50View.attendance[date]?.[user.id]))];
     const personSummary = [['Team member', 'Role', 'Present days', 'Leave days', 'Short leave days', 'WFH days', 'Absent days']];
     for (const user of people) {
       const memberRecords = selectedMonthRecords.filter((record) => record.userId === user.id);
@@ -793,6 +810,17 @@ function TeamManager({ onSignOut }) {
     notify('Attendance Excel workbook downloaded');
   };
   const printReport = (title) => { document.title = `BaseGrid — ${title}`; setPrintMode(true); window.setTimeout(() => window.print(), 120); };
+  const exportWeeklyTimesheet = () => {
+    const byId = Object.fromEntries(users.map((user) => [user.id, user]));
+    const summary = [['Team member', 'Role', 'Weekly net hours'], ...offTimeSummary.map(({ member, weekMinutes }) => [member.name, member.role, formatHours(weekMinutes)])];
+    const details = [['Date', 'Team member', 'Arrival', 'Departure', 'Breaks', 'Net hours', 'Review'],
+      ...k50View.offTimes.filter((record) => record.date >= offTimeWeekStart && record.date <= offTimeWeekEnd && ['present', 'short leave'].includes(attendanceStatus(k50View.attendance[record.date]?.[record.userId])))
+        .sort((a, b) => a.date.localeCompare(b.date)).map((record) => {
+          const timing = withLegacyArrival(record, attendance);
+          return [record.date, byId[record.userId]?.name || 'Removed member', timing.arrivalTime || '', timing.departureTime || '', (timing.breaks || []).map((item) => `${item.start}–${item.end}`).join(', '), timing.arrivalTime && timing.departureTime ? formatHours(workedMinutes(timing)) : '', timing.needsReview ? 'Needs review' : ''];
+        })];
+    downloadWorkbook(`weekly-timesheet-${offTimeWeekStart}.xlsx`, [{ name: 'Weekly totals', rows: summary }, { name: 'Daily timings', rows: details }]);
+  };
   const printDuesInvoices = () => { document.title = `BaseGrid — dues-invoices-${recordsMonth}`; setDuesInvoicePrint(true); setPrintMode(true); window.setTimeout(() => window.print(), 120); };
   const exportDues = () => {
     const byId = Object.fromEntries(users.map((user) => [user.id, user]));
@@ -1000,11 +1028,13 @@ function TeamManager({ onSignOut }) {
 
         {activeTab === 'attendance' && <>
           <div className="welcome-row page-title-row"><div><div className="eyebrow">TEAM MANAGEMENT</div><h1>Attendance</h1><p className="page-subtitle">A day-by-day record of who's here.</p></div><div className="title-actions"><button className="button button-quiet" onClick={() => printReport(`attendance-${selectedMonth}`)}><Printer size={16} /> Save as PDF</button><button className="button button-primary" onClick={exportAttendance}><Download size={16} /> Export Excel</button></div></div>
-          <div className="attendance-summary"><div className="attendance-summary-main"><span className="summary-icon"><CalendarDays size={19} /></span><div><b>{monthLabel(selectedMonth)}</b><small>Monthly attendance overview</small></div></div><label className="month-picker"><CalendarDays size={15} /><input type="month" aria-label="Choose attendance month" value={selectedMonth} onChange={(e) => changeMonth(e.target.value)} /></label><div className="summary-divider"/><div className="summary-stat"><span>{activeUsers.length}</span><small>Active members</small></div><div className="summary-stat"><span>{presentCount}<small className="muted-total"> / {activeUsers.length}</small></span><small>Present on selected day</small></div></div>
+          <K50SyncNote lastSynced={k50LastSynced} unavailable={k50Unavailable} />
+          <K50MappingPanel ids={k50Ids} mappings={k50Mappings} users={users} unavailable={k50Unavailable} />
+          <div className="attendance-summary"><div className="attendance-summary-main"><span className="summary-icon"><CalendarDays size={19} /></span><div><b>{monthLabel(selectedMonth)}</b><small>Monthly attendance overview</small></div></div><label className="month-picker"><CalendarDays size={15} /><input type="month" aria-label="Choose attendance month" value={selectedMonth} onChange={(e) => changeMonth(e.target.value)} /></label><div className="summary-divider"/><div className="summary-stat"><span>{activeUsers.length}</span><small>Active members</small></div><div className="summary-stat"><span>{attendancePagePresentCount}<small className="muted-total"> / {activeUsers.length}</small></span><small>Present on selected day</small></div></div>
           <div className="attendance-layout"><section className="panel calendar-panel"><div className="panel-heading"><div><span className="section-kicker">MONTH AT A GLANCE</span><h2>{monthLabel(selectedMonth)}</h2></div><div className="calendar-nav"><button className="mini-icon-button" aria-label="Previous month" onClick={() => changeMonth(moveMonth(selectedMonth, -1))}><ArrowLeft size={15} /></button><button className="mini-icon-button" aria-label="Next month" onClick={() => changeMonth(moveMonth(selectedMonth, 1))}><ArrowRight size={15} /></button></div></div>
-            <CalendarGrid selectedMonth={selectedMonth} selectedDate={selectedDate} monthDays={monthDays} users={users} attendance={attendance} onSelect={setSelectedDate} />
+            <CalendarGrid selectedMonth={selectedMonth} selectedDate={selectedDate} monthDays={monthDays} users={users} attendance={k50View.attendance} onSelect={setSelectedDate} />
             <div className="calendar-legend"><span><i className="legend-dot present-dot" /> Attendance recorded</span><span><i className="legend-dot selected-dot" /> Selected day</span></div>
-          </section><section className="panel roster-panel"><div className="panel-heading roster-heading"><div><span className="section-kicker">DAILY ROSTER</span><h2>{shortDate(selectedDate, { weekday: 'short', month: 'short', day: 'numeric' })}</h2></div><button className="button button-soft button-small" onClick={markAllPresent} disabled={!activeUsers.length || isMonthlyAttendanceLocked(selectedDate)}><Check size={14} /> All present</button></div>{isMonthlyAttendanceLocked(selectedDate) && <div className="settings-footnote attendance-lock-note"><ShieldCheck size={15} /><span>Attendance for this month is locked.</span></div>}<MemberAttendance users={filteredUsers} allUsers={activeUsers} statuses={dayAttendance} onSetStatus={setStatus} locked={isMonthlyAttendanceLocked(selectedDate)} emptyAction={() => openUserModal()} /></section></div>
+          </section><section className="panel roster-panel"><div className="panel-heading roster-heading"><div><span className="section-kicker">DAILY ROSTER</span><h2>{shortDate(selectedDate, { weekday: 'short', month: 'short', day: 'numeric' })}</h2></div><button className="button button-soft button-small" onClick={markAllPresent} disabled={!activeUsers.length || isMonthlyAttendanceLocked(selectedDate)}><Check size={14} /> All present</button></div>{isMonthlyAttendanceLocked(selectedDate) && <div className="settings-footnote attendance-lock-note"><ShieldCheck size={15} /><span>Attendance for this month is locked.</span></div>}<MemberAttendance users={filteredUsers} allUsers={activeUsers} statuses={attendancePageDay} onSetStatus={setStatus} locked={isMonthlyAttendanceLocked(selectedDate)} emptyAction={() => openUserModal()} /></section></div>
           <section className="panel ledger-panel attendance-people-panel"><div className="panel-heading ledger-heading"><div><span className="section-kicker">PER PERSON</span><h2>{monthLabel(selectedMonth)} summary</h2></div><span className="settings-count">{activeUsers.length} active</span></div><div className="table-scroll"><table><thead><tr><th>TEAM MEMBER</th><th>PRESENT</th><th>LEAVE</th><th>SHORT LEAVE</th><th>WFH</th><th>ABSENT</th></tr></thead><tbody>{activeUsers.map((member, index) => {
             const records = selectedMonthRecords.filter((record) => record.userId === member.id);
             const count = (status) => records.filter((record) => record.status === status).length;
@@ -1022,11 +1052,12 @@ function TeamManager({ onSignOut }) {
         </>}
 
         {activeTab === 'off-time' && <>
-          <div className="welcome-row page-title-row"><div><div className="eyebrow">TEAM MANAGEMENT · DAILY TIMING</div><h1>Arrival, departure & breaks</h1><p className="page-subtitle">Log each present member’s arrival, departure, and break periods. Net hours subtract recorded breaks.</p></div><div className="title-actions"><label className="field off-time-date"><span>Work date</span><input type="date" value={offTimeDate} onChange={(event) => { if (event.target.value) setOffTimeDate(event.target.value); }} /></label><button className="button button-quiet" onClick={() => printReport(`weekly-timesheet-${offTimeWeekStart}`)}><Printer size={16} /> Weekly timesheet PDF</button></div></div>
+          <div className="welcome-row page-title-row"><div><div className="eyebrow">TEAM MANAGEMENT · DAILY TIMING</div><h1>Arrival, departure & breaks</h1><p className="page-subtitle">Log each present member’s arrival, departure, and break periods. Net hours subtract recorded breaks.</p></div><div className="title-actions"><label className="field off-time-date"><span>Work date</span><input type="date" value={offTimeDate} onChange={(event) => { if (event.target.value) setOffTimeDate(event.target.value); }} /></label><button className="button button-quiet" onClick={() => printReport(`weekly-timesheet-${offTimeWeekStart}`)}><Printer size={16} /> Weekly timesheet PDF</button><button className="button button-quiet" onClick={exportWeeklyTimesheet}><Download size={16} /> Weekly Excel</button></div></div>
+          <K50SyncNote lastSynced={k50LastSynced} unavailable={k50Unavailable} />
           <div className="stats-grid dues-stats"><StatCard label="Eligible members" value={offTimeEligibleUsers.length} note="Present or short leave today" icon={Users} tone="green" /><StatCard label="Arrival recorded" value={selectedDayOffTimes.filter((record) => record.arrivalTime).length} note={`For ${shortDate(offTimeDate, { month: 'short', day: 'numeric' })}`} icon={Clock3} tone="blue" /><StatCard label="Departure recorded" value={selectedDayOffTimes.filter((record) => record.departureTime).length} note="Eligible members with a time" icon={LogOut} tone="violet" /><StatCard label="Breaks logged" value={selectedDayOffTimes.reduce((total, record) => total + (record.breaks?.length || 0), 0)} note="Break periods recorded today" icon={Coffee} tone="amber" /></div>
           <section className="panel ledger-panel"><div className="panel-heading ledger-heading"><div><span className="section-kicker">TEAM TIMINGS</span><h2>{shortDate(offTimeDate, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })}</h2></div></div>
             {offTimeDateLocked && <div className="settings-footnote attendance-lock-note"><ShieldCheck size={15} /><span>This month is closed. Arrival, departure, and break records are read only.</span></div>}
-            {offTimeEligibleUsers.length ? <div className="table-scroll"><table><thead><tr><th>TEAM MEMBER</th><th>ARRIVAL</th><th>DEPARTURE</th><th>BREAK DETAILS</th><th>NET HOURS</th><th>ACTIONS</th></tr></thead><tbody>{offTimeEligibleUsers.map((member, index) => { const record = selectedDayOffTimes.find((item) => item.userId === member.id); const breakText = record?.breaks?.map((item) => `${item.start || '—'} to ${item.end || '—'}`).join(' · ') || 'No breaks recorded'; return <tr key={member.id}><td><span className="person-cell"><Avatar name={member.name} index={index} small /><span><b>{member.name}</b><small>{member.role} · {attendanceStatusLabel(attendanceStatus(offTimeAttendance[member.id]))}{member.active === false ? ' · Former member' : ''}</small></span></span></td><td>{record?.arrivalTime || 'Not recorded'}</td><td>{record?.departureTime || 'Not recorded'}</td><td className="off-time-breaks">{breakText}</td><td className="amount-cell">{record ? formatHours(workedMinutes(record)) : '—'}</td><td>{offTimeDateLocked ? <span className="status-pill status-unpaid"><ShieldCheck size={13} /> Locked</span> : <button className="button button-quiet button-small" onClick={() => openOffTimeModal(member, record || null)}><Pencil size={13} /> {record ? 'Edit times' : 'Add times'}</button>}</td></tr>; })}</tbody></table></div> : <EmptyState icon={Users} title="No eligible members for this date" description="Only members marked Present or Short Leave can add arrival, departure, and break details; WFH, leave, and absent members are not listed." action={<button className="button button-primary button-small" onClick={() => { setSelectedDate(offTimeDate); setActiveTab('attendance'); }}><CalendarDays size={15} /> Go to attendance</button>} />}
+            {offTimeEligibleUsers.length ? <div className="table-scroll"><table><thead><tr><th>TEAM MEMBER</th><th>ARRIVAL</th><th>DEPARTURE</th><th>BREAK DETAILS</th><th>NET HOURS</th><th>ACTIONS</th></tr></thead><tbody>{offTimeEligibleUsers.map((member, index) => { const record = selectedDayOffTimes.find((item) => item.userId === member.id); const breakText = record?.breaks?.map((item) => `${item.start || '—'} to ${item.end || '—'}`).join(' · ') || 'No breaks recorded'; return <tr key={member.id}><td><span className="person-cell"><Avatar name={member.name} index={index} small /><span><b>{member.name}</b><small>{member.role} · {attendanceStatusLabel(attendanceStatus(offTimeAttendance[member.id]))}{member.active === false ? ' · Former member' : ''}</small></span></span></td><td>{record?.arrivalTime || 'Not recorded'}</td><td>{record?.departureTime || 'Not recorded'}</td><td className="off-time-breaks">{breakText}</td><td className="amount-cell">{record?.needsReview ? <span className="k50-review">Needs review</span> : record?.arrivalTime && record?.departureTime ? formatHours(workedMinutes(record)) : '—'}</td><td>{offTimeDateLocked ? <span className="status-pill status-unpaid"><ShieldCheck size={13} /> Locked</span> : <button className="button button-quiet button-small" onClick={() => openOffTimeModal(member, record || null)}><Pencil size={13} /> {record ? 'Edit times' : 'Add times'}</button>}</td></tr>; })}</tbody></table></div> : <EmptyState icon={Users} title="No eligible members for this date" description="Only members marked Present or Short Leave can add arrival, departure, and break details; WFH, leave, and absent members are not listed." action={<button className="button button-primary button-small" onClick={() => { setSelectedDate(offTimeDate); setActiveTab('attendance'); }}><CalendarDays size={15} /> Go to attendance</button>} />}
             <div className="ledger-footer"><span>Selected day: {shortDate(offTimeDate)}</span><span>Net hours = arrival to departure, less all break periods.</span></div></section>
           <section className="panel ledger-panel hours-summary-panel"><div className="panel-heading ledger-heading"><div><span className="section-kicker">HOURS SUMMARY · PER PERSON</span><h2>Week and month totals</h2></div><span className="settings-count">Week of {shortDate(offTimeWeekStart)} · {monthLabel(offTimeMonth)}</span></div><div className="hours-period-cards"><div><span>This week</span><b>{shortDate(offTimeWeekStart, { month: 'short', day: 'numeric' })} – {shortDate(offTimeWeekEnd, { month: 'short', day: 'numeric' })}</b><small>Net time recorded for each member</small></div><div><span>This month</span><b>{monthLabel(offTimeMonth)}</b><small>Net time recorded for each member</small></div></div><div className="table-scroll"><table><thead><tr><th>TEAM MEMBER</th><th>THIS WEEK</th><th>THIS MONTH</th><th>MONTH DAYS LOGGED</th></tr></thead><tbody>{offTimeSummary.map(({ member, weekMinutes, monthMinutes, monthDays: loggedDays }, index) => <tr key={member.id}><td><span className="person-cell"><Avatar name={member.name} index={index} small /><span><b>{member.name}</b><small>{member.role}{member.active === false ? ' · Former member' : ''}</small></span></span></td><td className="amount-cell">{formatHours(weekMinutes)}</td><td className="amount-cell">{formatHours(monthMinutes)}</td><td>{loggedDays}</td></tr>)}</tbody></table></div><div className="ledger-footer"><span>Only complete arrival and departure pairs are counted.</span><span>Recorded breaks are deducted from net hours.</span></div></section>
         </>}
@@ -1111,7 +1142,7 @@ function TeamManager({ onSignOut }) {
         </>}
       </div>
     </main>
-    {printMode && <PrintSheet activeTab={duesInvoicePrint ? 'dues-invoices' : activeTab} selectedMonth={selectedMonth} selectedRecordsMonth={recordsMonth} users={users} attendance={attendance} dues={dues} expenses={expenses} laptops={laptops} equipment={equipment} officeEquipment={officeEquipment} demands={demands} offTimes={offTimes} weekStart={offTimeWeekStart} weekEnd={offTimeWeekEnd} hoursSummary={offTimeSummary} />}
+    {printMode && <PrintSheet activeTab={duesInvoicePrint ? 'dues-invoices' : activeTab} selectedMonth={selectedMonth} selectedRecordsMonth={recordsMonth} users={users} attendance={['attendance', 'off-time'].includes(activeTab) ? k50View.attendance : attendance} dues={dues} expenses={expenses} laptops={laptops} equipment={equipment} officeEquipment={officeEquipment} demands={demands} offTimes={k50View.offTimes} weekStart={offTimeWeekStart} weekEnd={offTimeWeekEnd} hoursSummary={offTimeSummary} />}
     {modal === 'user' && <UserModal user={editingUser} onClose={closeModal} onSave={saveUser} />}
     {modal === 'due' && <DueModal users={users} due={editingDue} initialDate={defaultDateForMonth(recordsMonth)} onClose={closeModal} onSave={saveDue} />}
     {modal === 'expense' && <ExpenseModal expense={editingExpense} initialDate={defaultDateForMonth(recordsMonth)} onClose={closeModal} onSave={saveExpense} />}
@@ -1169,6 +1200,31 @@ function CalendarGrid({ selectedMonth, selectedDate, monthDays, users, attendanc
   })}</div></div>;
 }
 
+function K50SyncNote({ lastSynced, unavailable }) {
+  return <div className="settings-footnote k50-sync"><Clock3 size={15} /><span>Last synced {unavailable ? 'Unavailable' : formatK50Sync(lastSynced)}{unavailable ? ' · Showing manual records' : ''}</span></div>;
+}
+
+function K50MappingRow({ id, mapping, users, onSave }) {
+  const [memberId, setMemberId] = useState(mapping?.memberId || '');
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  useEffect(() => { setMemberId(mapping?.memberId || ''); }, [mapping?.memberId]);
+  const save = async () => {
+    setSaving(true); setError('');
+    try { await onSave(id, memberId); }
+    catch { setError('Could not save this mapping.'); }
+    finally { setSaving(false); }
+  };
+  return <tr><td>{id}</td><td><select aria-label={`Team member for K50 ID ${id}`} value={memberId} onChange={(event) => setMemberId(event.target.value)} disabled={saving}><option value="">Unmapped</option>{users.filter((user) => user.active !== false || user.id === mapping?.memberId).map((user) => <option key={user.id} value={user.id}>{user.name}{user.active === false ? ' (former)' : ''}</option>)}</select></td><td><button className="button button-quiet button-small" disabled={saving || memberId === (mapping?.memberId || '')} onClick={save}>{saving ? 'Saving…' : 'Save'}</button>{error && <small className="k50-review">{error}</small>}</td></tr>;
+}
+
+function K50MappingPanel({ ids, mappings, users, unavailable }) {
+  return <details className="panel k50-mapping"><summary>K50 user mapping <span>· {ids.filter((id) => !mappings.some((mapping) => mapping.k50UserId === id && mapping.memberId)).length} unmapped</span></summary>
+    {unavailable ? <p>Device data is unavailable. Manual attendance remains available.</p> : !ids.length ? <p>No K50 user IDs have been received yet.</p> :
+      <div className="table-scroll"><table><thead><tr><th>K50 USER ID</th><th>TEAM MEMBER</th><th>ACTION</th></tr></thead><tbody>{ids.map((id) => <K50MappingRow key={id} id={id} mapping={mappings.find((mapping) => mapping.k50UserId === id)} users={users} onSave={saveK50Mapping} />)}</tbody></table></div>}
+  </details>;
+}
+
 function MemberAttendance({ users, allUsers, statuses, onSetStatus, locked, variant = 'full', emptyAction }) {
   if (!allUsers.length) return <EmptyState icon={Users} title="Start with your team" description="Add your first member to begin recording attendance." action={<button className="button button-primary button-small" onClick={emptyAction}><Plus size={15} /> Add a member</button>} />;
   if (!users.length) return <div className="no-search-results">No team members match that search.</div>;
@@ -1178,7 +1234,7 @@ function MemberAttendance({ users, allUsers, statuses, onSetStatus, locked, vari
     const mark = (value) => {
       onSetStatus(user.id, value);
     };
-    return <div className="attendance-row" key={user.id}><span className="person-cell"><Avatar name={user.name} index={index} small /><span><b>{user.name}</b><small>{user.role}</small></span></span><span className={`attendance-state ${status ? `state-${status.replace(' ', '-')}` : 'state-unmarked'}`}><i />{attendanceStatusLabel(status)}</span>{variant === 'overview' ? <span className="attendance-actions"><select className="attendance-mark-select" aria-label={`Mark attendance for ${user.name}`} value={status} disabled={locked} onChange={(event) => { if (event.target.value) mark(event.target.value); }}><option value="" disabled>Mark status…</option>{attendanceStatuses.map((value) => <option key={value} value={value}>{attendanceStatusLabel(value)}</option>)}</select></span> : <span className="attendance-actions">{attendanceStatuses.map((value) => <button key={value} title={`Mark ${attendanceStatusLabel(value)}`} aria-label={`${user.name}: mark ${attendanceStatusLabel(value)}`} disabled={locked} className={`attend-button attend-${value.replace(' ', '-')} ${status === value ? 'attend-selected' : ''}`} onClick={() => mark(value)}><span aria-hidden="true">{attendanceLabels[value]}</span></button>)}</span>}</div>;
+    return <div className="attendance-row" key={user.id}><span className="person-cell"><Avatar name={user.name} index={index} small /><span><b>{user.name}</b><small>{user.role}</small></span></span><span className={`attendance-state ${status ? `state-${status.replace(' ', '-')}` : 'state-unmarked'}`}><i />{attendanceStatusLabel(status)}{record.needsReview && <small className="k50-review">Needs review</small>}</span>{variant === 'overview' ? <span className="attendance-actions"><select className="attendance-mark-select" aria-label={`Mark attendance for ${user.name}`} value={status} disabled={locked} onChange={(event) => { if (event.target.value) mark(event.target.value); }}><option value="" disabled>Mark status…</option>{attendanceStatuses.map((value) => <option key={value} value={value}>{attendanceStatusLabel(value)}</option>)}</select></span> : <span className="attendance-actions">{attendanceStatuses.map((value) => <button key={value} title={`Mark ${attendanceStatusLabel(value)}`} aria-label={`${user.name}: mark ${attendanceStatusLabel(value)}`} disabled={locked} className={`attend-button attend-${value.replace(' ', '-')} ${status === value ? 'attend-selected' : ''}`} onClick={() => mark(value)}><span aria-hidden="true">{attendanceLabels[value]}</span></button>)}</span>}</div>;
   })}</div>;
 }
 
@@ -1189,7 +1245,7 @@ function PrintSheet({ activeTab, selectedMonth, selectedRecordsMonth, users, att
   if (activeTab === 'off-time') {
     const logs = offTimes.filter((record) => record.date >= weekStart && record.date <= weekEnd && ['present', 'short leave'].includes(attendanceStatus(attendance[record.date]?.[record.userId]))).map((record) => withLegacyArrival(record, attendance))
       .sort((a, b) => a.date.localeCompare(b.date) || (userById[a.userId]?.name || '').localeCompare(userById[b.userId]?.name || ''));
-    return <section className="print-sheet"><div className="print-brand">BaseGrid</div><h1>Weekly timesheet</h1><p>{shortDate(weekStart)} – {shortDate(weekEnd)}</p><div className="print-summary">Net hours per member</div><table><thead><tr><th>Team member</th><th>Role</th><th>Weekly net hours</th></tr></thead><tbody>{hoursSummary.map(({ member, weekMinutes }) => <tr key={member.id}><td>{member.name}</td><td>{member.role}</td><td>{formatHours(weekMinutes)}</td></tr>)}</tbody></table><div className="print-summary">Daily timing details</div><table><thead><tr><th>Date</th><th>Member</th><th>Arrival</th><th>Departure</th><th>Breaks</th><th>Net hours</th></tr></thead><tbody>{logs.length ? logs.map((record) => <tr key={record.id}><td>{shortDate(record.date)}</td><td>{userById[record.userId]?.name || 'Removed member'}</td><td>{record.arrivalTime || '—'}</td><td>{record.departureTime || '—'}</td><td>{record.breaks?.map((item) => `${item.start}–${item.end}`).join(', ') || '—'}</td><td>{record.arrivalTime && record.departureTime ? formatHours(workedMinutes(record)) : 'Incomplete'}</td></tr>) : <tr><td colSpan={6}>No timing records for this week.</td></tr>}</tbody></table><footer>BaseGrid · Weekly timesheet</footer></section>;
+    return <section className="print-sheet"><div className="print-brand">BaseGrid</div><h1>Weekly timesheet</h1><p>{shortDate(weekStart)} – {shortDate(weekEnd)}</p><div className="print-summary">Net hours per member</div><table><thead><tr><th>Team member</th><th>Role</th><th>Weekly net hours</th></tr></thead><tbody>{hoursSummary.map(({ member, weekMinutes }) => <tr key={member.id}><td>{member.name}</td><td>{member.role}</td><td>{formatHours(weekMinutes)}</td></tr>)}</tbody></table><div className="print-summary">Daily timing details</div><table><thead><tr><th>Date</th><th>Member</th><th>Arrival</th><th>Departure</th><th>Breaks</th><th>Net hours</th><th>Review</th></tr></thead><tbody>{logs.length ? logs.map((record) => <tr key={record.id}><td>{shortDate(record.date)}</td><td>{userById[record.userId]?.name || 'Removed member'}</td><td>{record.arrivalTime || '—'}</td><td>{record.departureTime || '—'}</td><td>{record.breaks?.map((item) => `${item.start}–${item.end}`).join(', ') || '—'}</td><td>{record.arrivalTime && record.departureTime ? formatHours(workedMinutes(record)) : 'Incomplete'}</td><td>{record.needsReview ? 'Needs review' : ''}</td></tr>) : <tr><td colSpan={7}>No timing records for this week.</td></tr>}</tbody></table><footer>BaseGrid · Weekly timesheet</footer></section>;
   }
   if (activeTab === 'dues-invoices') {
     const invoices = users.map((user) => ({ user, records: dues.filter((due) => due.userId === user.id && due.status === 'unpaid' && recordMonthOf(due.amountDate || due.dueDate || due.createdAt) === selectedRecordsMonth) })).filter(({ records }) => records.length);
@@ -1198,10 +1254,10 @@ function PrintSheet({ activeTab, selectedMonth, selectedRecordsMonth, users, att
   let columns = [];
   let rows = [];
   if (activeTab === 'attendance') {
-    columns = ['Date', 'Team member', 'Role', 'Status'];
+    columns = ['Date', 'Team member', 'Role', 'Status', 'Review'];
     const activeUsers = users.filter((user) => user.active !== false);
     const formerUsers = users.filter((user) => user.active === false);
-    rows = monthDays.flatMap((date) => [...activeUsers, ...formerUsers.filter((user) => attendance[date]?.[user.id])].map((user) => { const record = attendanceRecord(attendance[date]?.[user.id]); return [date, user.name, user.role, attendanceStatusLabel(record.status)]; }));
+    rows = monthDays.flatMap((date) => [...activeUsers, ...formerUsers.filter((user) => attendance[date]?.[user.id])].map((user) => { const record = attendanceRecord(attendance[date]?.[user.id]); return [date, user.name, user.role, attendanceStatusLabel(record.status), record.needsReview ? 'Needs review' : '']; }));
   } else if (activeTab === 'dues') {
     columns = ['Team member', 'Description', 'Amount (PKR)', 'Amount date', 'Status'];
     rows = dues.filter((due) => recordMonthOf(due.amountDate || due.dueDate || due.createdAt) === selectedRecordsMonth).map((due) => [userById[due.userId]?.name || 'Removed member', due.description, money(due.amount), shortDate(due.amountDate || due.dueDate || due.createdAt), due.status === 'paid' ? 'Paid' : 'Unpaid']);

@@ -894,3 +894,11 @@ tr:last-child td { border-bottom: 0; }
 .hours-period-cards b { color: #354639; font-size: 14px; }
 .hours-period-cards small { color: #9ca39b; font-size: 11px; }
 @media (max-width: 560px) { .hours-period-cards { grid-template-columns: minmax(0, 1fr); padding-right: 13px; padding-left: 13px; } }
+
+.k50-sync { margin: 0 0 12px; }
+.k50-mapping { margin-bottom: 16px; padding: 14px 18px; }
+.k50-mapping summary { cursor: pointer; color: #385c47; font-weight: 700; }
+.k50-mapping summary span, .k50-mapping p { color: #758276; font-size: 12px; font-weight: 400; }
+.k50-mapping .table-scroll { margin-top: 12px; }
+.k50-mapping select { max-width: 100%; padding: 7px; border: 1px solid #dfe7dc; border-radius: 7px; background: white; }
+.k50-review { display: block; color: #986323; font-size: 11px; font-weight: 700; }
