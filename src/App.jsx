@@ -11,6 +11,8 @@ import companyLogo from './basegrid_logo_fun_banner.png';
 import { auth, FIREBASE_LOGIN_EMAIL } from './firebase.js';
 import { mergeLocalRecords, subscribeToBucket, unpackBucket, writeBucketDiff } from './firebaseStore.js';
 import { mergeAttendance } from './attendanceMerge.js';
+import { ANNUAL_LEAVE_TOTAL, applyAnnualLeave } from './annualLeave.js';
+import { monthlySpend } from './monthlySpend.js';
 import { formatK50Sync, saveK50Mapping, useK50Data } from './k50Data.js';
 
 const LOGIN_USERNAME = import.meta.env.VITE_LOGIN_USERNAME || 'BaseGride';
@@ -374,7 +376,7 @@ function DemandModal({ demand, users, initialDate = today(), onClose, onSave }) 
   </Modal>;
 }
 
-function CashEntryModal({ initialType = 'addition', initialDate = today(), openingExists, onClose, onSave }) {
+function CashEntryModal({ initialType = 'addition', initialDate = today(), selectedMonth, openingExists, onClose, onSave }) {
   const [type, setType] = useState(initialType);
   const [amount, setAmount] = useState('');
   const [reason, setReason] = useState('');
@@ -387,7 +389,7 @@ function CashEntryModal({ initialType = 'addition', initialDate = today(), openi
   return <Modal title={type === 'opening' ? 'Set opening cash balance' : 'Add office cash record'} subtitle={type === 'opening' ? 'Enter the amount currently held before tracking later transactions.' : 'Record money received or spent and why it changed.'} onClose={onClose}>
     <form onSubmit={submit} className="form-stack">
       <label className="field"><span>Transaction type</span><select value={type} onChange={(event) => setType(event.target.value)}><option value="addition">Addition · cash received</option><option value="deduction">Deduction · cash spent</option>{!openingExists && <option value="opening">Opening balance</option>}</select></label>
-      <div className="form-grid"><label className="field"><span>Amount (PKR) <b>*</b></span><div className="input-prefix"><span>Rs</span><input type="number" min="0.01" step="0.01" autoFocus value={amount} onChange={(event) => setAmount(event.target.value)} placeholder="0.00" required /></div></label><label className="field"><span>Date</span><input type="date" value={date} onChange={(event) => setDate(event.target.value)} required /></label></div>
+      <div className="form-grid"><label className="field"><span>Amount (PKR) <b>*</b></span><div className="input-prefix"><span>Rs</span><input type="number" min="0.01" step="0.01" autoFocus value={amount} onChange={(event) => setAmount(event.target.value)} placeholder="0.00" required /></div></label><label className="field"><span>Date</span><input type="date" min={selectedMonth ? selectedMonth + '-01' : undefined} max={selectedMonth ? selectedMonth + '-' + String(new Date(Number(selectedMonth.slice(0, 4)), Number(selectedMonth.slice(5, 7)), 0).getDate()).padStart(2, '0') : undefined} value={date} onChange={(event) => setDate(event.target.value)} required /></label></div>
       <label className="field"><span>Reason / details <b>*</b></span><input value={reason} onChange={(event) => setReason(event.target.value)} placeholder="e.g. Cash given for workshop supplies" required /></label>
       <div className="modal-actions"><button className="button button-quiet" type="button" onClick={onClose}>Cancel</button><button className="button button-primary" type="submit"><Plus size={15} /> Save cash record</button></div>
     </form>
@@ -400,15 +402,17 @@ function LeaveModal({ leave, users, initialDate = today(), onClose, onSave }) {
   const [startDate, setStartDate] = useState(leave?.startDate || initialDate);
   const [endDate, setEndDate] = useState(leave?.endDate || leave?.startDate || initialDate);
   const [reason, setReason] = useState(leave?.reason || '');
+  const [type, setType] = useState(leave ? leave.type || '' : 'casual');
   const submit = (event) => {
     event.preventDefault();
     if (!userId || !reason.trim() || endDate < startDate) return;
-    onSave({ ...(leave || {}), id: leave?.id || crypto.randomUUID(), userId, startDate, endDate, reason: reason.trim(), approvals: leave?.approvals || { teamLead: false, itLead: false, ceo: false }, createdAt: leave?.createdAt || today(), updatedAt: today() });
+    onSave({ ...(leave || {}), id: leave?.id || crypto.randomUUID(), userId, startDate, endDate, type, reason: reason.trim(), approvals: leave?.approvals || { teamLead: false, itLead: false, ceo: false }, createdAt: leave?.createdAt || today(), updatedAt: today() });
   };
   return <Modal title={leave ? 'Edit leave request' : 'Add a leave request'} subtitle="Record the leave dates, reason, and approval progress." onClose={onClose}>
     <form onSubmit={submit} className="form-stack">
       <label className="field"><span>Team member <b>*</b></span><select value={userId} onChange={(event) => setUserId(event.target.value)} required>{selectableUsers.map((user) => <option key={user.id} value={user.id}>{user.name}{user.active === false ? ' (removed)' : ''}</option>)}</select></label>
       <div className="form-grid"><label className="field"><span>Leave from <b>*</b></span><input type="date" value={startDate} onChange={(event) => { setStartDate(event.target.value); if (endDate < event.target.value) setEndDate(event.target.value); }} required /></label><label className="field"><span>Leave through <b>*</b></span><input type="date" min={startDate} value={endDate} onChange={(event) => setEndDate(event.target.value)} required /></label></div>
+      <label className="field"><span>Leave type</span><select value={type} onChange={(event) => setType(event.target.value)}><option value="casual">Casual</option><option value="sick">Sick</option>{!type && <option value="">Unspecified</option>}</select></label>
       <label className="field"><span>Reason for leave <b>*</b></span><textarea rows="3" value={reason} onChange={(event) => setReason(event.target.value)} placeholder="Enter the reason for this leave request" required /></label>
       <div className="modal-actions"><button className="button button-quiet" type="button" onClick={onClose}>Cancel</button><button className="button button-primary" type="submit">{leave ? <><Check size={16} /> Save changes</> : <><Plus size={16} /> Add leave request</>}</button></div>
     </form>
@@ -522,7 +526,7 @@ function TeamManager({ onSignOut }) {
     return () => window.clearInterval(timer);
   }, []);
   const k50Today = new Date(k50Clock + 5 * 60 * 60 * 1000).toISOString().slice(0, 10);
-  const k50View = useMemo(() => mergeAttendance({
+  const deviceView = useMemo(() => mergeAttendance({
     logs: k50Unavailable ? [] : k50Logs,
     mappings: k50Unavailable ? [] : k50Mappings,
     attendance, offTimes, isDayClosed: (date) => date < k50Today,
@@ -533,6 +537,8 @@ function TeamManager({ onSignOut }) {
   const [activeTab, setActiveTab] = useState('overview');
   const [selectedDate, setSelectedDate] = useState(today());
   const [recordsMonth, setRecordsMonth] = useState(today().slice(0, 7));
+  const [spendMonth, setSpendMonth] = useState(today().slice(0, 7));
+  const [cashContextMonth, setCashContextMonth] = useState(null);
   const [offTimeDate, setOffTimeDate] = useState(today());
   const [modal, setModal] = useState(null);
   const [editingUser, setEditingUser] = useState(null);
@@ -567,9 +573,14 @@ function TeamManager({ onSignOut }) {
   }, [mobileMenuOpen]);
   const activeUsers = useMemo(() => users.filter((user) => user.active !== false), [users]);
   const selectedMonth = selectedDate.slice(0, 7);
-  const dayAttendance = attendance[selectedDate] || {};
+  const leaveView = useMemo(() => applyAnnualLeave(deviceView.attendance, leaves, [
+    k50Today.slice(0, 4), selectedDate.slice(0, 4), offTimeDate.slice(0, 4), recordsMonth.slice(0, 4),
+  ], { members: users, today: k50Unavailable ? undefined : k50Today }), [deviceView, leaves, users, k50Unavailable, k50Today, selectedDate, offTimeDate, recordsMonth]);
+  const k50View = useMemo(() => ({ ...deviceView, attendance: leaveView.attendance }), [deviceView, leaveView]);
+  const leaveRemaining = (memberId, year) => leaveView.balances[year]?.[memberId] ?? ANNUAL_LEAVE_TOTAL;
+  const dayAttendance = k50View.attendance[selectedDate] || {};
   const attendancePageDay = k50View.attendance[selectedDate] || {};
-  const todayAttendance = attendance[today()] || {};
+  const todayAttendance = k50View.attendance[today()] || {};
   const outstanding = dues.filter((due) => due.status === 'unpaid');
   const attendancePagePresentCount = activeUsers.filter((user) => attendanceStatus(attendancePageDay[user.id]) === 'present').length;
   const presentTodayCount = activeUsers.filter((user) => attendanceStatus(todayAttendance[user.id]) === 'present').length;
@@ -579,6 +590,7 @@ function TeamManager({ onSignOut }) {
   const monthDemands = demands.filter((demand) => recordMonthOf(demand.requestedAt || demand.createdAt) === recordsMonth);
   const monthLeaves = leaves.filter((leave) => recordMonthOf(leave.startDate || leave.createdAt) <= recordsMonth && recordMonthOf(leave.endDate || leave.startDate || leave.createdAt) >= recordsMonth);
   const monthCashEntries = cashEntries.filter((entry) => recordMonthOf(entry.date || entry.createdAt) === recordsMonth);
+  const spend = monthlySpend(cashEntries, expenses, spendMonth);
   const visibleExpenses = monthExpenses.filter((expense) => `${expense.details} ${expense.category}`.toLowerCase().includes(searchTerm.toLowerCase()));
   const expenseTotal = monthExpenses.reduce((sum, expense) => sum + Number(expense.amount), 0);
   const equipmentTotal = equipment.reduce((sum, item) => sum + Number(item.quantity || 0), 0);
@@ -650,12 +662,13 @@ function TeamManager({ onSignOut }) {
   const notify = (message) => { setNotice(message); window.setTimeout(() => setNotice(''), 2700); };
   const openUserModal = (user = null) => { setEditingUser(user); setEditingDemand(null); setEditingDue(null); setEditingExpense(null); setEditingEquipment(null); setEditingOfficeEquipment(null); setModal('user'); };
   const openDueModal = (due = null) => { setEditingDue(due); setEditingUser(null); setEditingExpense(null); setEditingEquipment(null); setEditingDemand(null); setModal('due'); };
-  const closeModal = () => { setModal(null); setEditingUser(null); setEditingDue(null); setEditingExpense(null); setEditingEquipment(null); setEditingOfficeEquipment(null); setEditingDemand(null); setEditingOffTime(null); setEditingLeave(null); };
+  const closeModal = () => { setModal(null); setCashContextMonth(null); setEditingUser(null); setEditingDue(null); setEditingExpense(null); setEditingEquipment(null); setEditingOfficeEquipment(null); setEditingDemand(null); setEditingOffTime(null); setEditingLeave(null); };
   const openExpenseModal = (expense = null) => { setEditingExpense(expense); setEditingUser(null); setEditingDue(null); setEditingEquipment(null); setEditingDemand(null); setModal('expense'); };
   const openEquipmentModal = (item = null) => { setEditingEquipment(item); setEditingUser(null); setEditingDue(null); setEditingExpense(null); setEditingDemand(null); setModal('equipment'); };
   const openOfficeEquipmentModal = (item = null) => { setEditingOfficeEquipment(item); setEditingUser(null); setEditingDue(null); setEditingExpense(null); setEditingEquipment(null); setEditingDemand(null); setModal('office-equipment'); };
   const openDemandModal = (demand = null) => { setEditingDemand(demand); setEditingUser(null); setEditingDue(null); setEditingExpense(null); setEditingEquipment(null); setModal('demand'); };
-  const openCashModal = () => { setEditingUser(null); setEditingDue(null); setEditingExpense(null); setEditingEquipment(null); setEditingDemand(null); setModal('cash'); };
+  const openCashModal = () => { setCashContextMonth(null); setEditingUser(null); setEditingDue(null); setEditingExpense(null); setEditingEquipment(null); setEditingDemand(null); setModal('cash'); };
+  const openMonthlyCashModal = () => { setCashContextMonth(spendMonth); setModal('cash'); };
   const openOffTimeModal = (user, record = null) => {
     if (isMonthlyAttendanceLocked(offTimeDate)) { notify('This month is closed. Arrival, departure, and breaks can no longer be changed.'); return; }
     if (!['present', 'short leave'].includes(attendanceStatus(k50View.attendance[offTimeDate]?.[user.id]))) { notify('Mark this team member Present or Short Leave first.'); return; }
@@ -804,11 +817,11 @@ function TeamManager({ onSignOut }) {
       summary.push([date, ...attendanceStatuses.map((status) => statuses.filter((value) => value === status).length), statuses.filter((value) => !value).length]);
     }
     const people = [...activeUsers, ...archivedUsers.filter((user) => monthDays.some((date) => k50View.attendance[date]?.[user.id]))];
-    const personSummary = [['Team member', 'Role', 'Present days', 'Leave days', 'Short leave days', 'WFH days', 'Absent days']];
+    const personSummary = [['Team member', 'Role', 'Present days', 'Leave days', 'Short leave days', 'WFH days', 'Absent days', 'Annual leave remaining']];
     for (const user of people) {
       const memberRecords = selectedMonthRecords.filter((record) => record.userId === user.id);
       const count = (status) => memberRecords.filter((record) => attendanceStatus(record) === status).length;
-      personSummary.push([user.name, user.role, count('present'), count('leave'), count('short leave'), count('wfh'), count('absent')]);
+      personSummary.push([user.name, user.role, count('present'), count('leave'), count('short leave'), count('wfh'), count('absent'), leaveRemaining(user.id, selectedMonth.slice(0, 4))]);
     }
     downloadWorkbook(`attendance-${selectedMonth}.xlsx`, [{ name: 'Daily records', rows: records }, { name: 'Daily summary', rows: summary }, { name: 'Person summary', rows: personSummary }]);
     notify('Attendance Excel workbook downloaded');
@@ -1010,13 +1023,19 @@ function TeamManager({ onSignOut }) {
             <StatCard label="Office cash held" value={money(officeCashTotalBalance)} note={`${money(officeCashTotalAdded)} added · ${money(officeCashTotalDeducted)} deducted`} icon={Wallet} tone="amber" action={<span className="tiny-date">Cash</span>} />
             <StatCard label="Laptops out" value={outCount} note="Currently checked out" icon={Laptop} tone="violet" action={<span className="tiny-date">{activeUsers.length} tracked</span>} />
           </div>
+          <section className="panel monthly-spend-panel">
+            <div className="panel-heading ledger-heading"><div><span className="section-kicker">MONTHLY EXPENDITURE</span><h2>Total cash spend</h2></div>
+              <div className="ledger-actions"><label className="month-picker"><CalendarDays size={15} /><input type="month" aria-label="Choose spending month" value={spendMonth} onChange={(event) => { if (event.target.value) setSpendMonth(event.target.value); }} /></label><button className="button button-primary button-small" onClick={openMonthlyCashModal}><Plus size={15} /> Add cash record</button></div>
+            </div>
+            <div className="spend-breakdown"><div><small>{monthLabel(spendMonth)} total</small><b>{money(spend.total)}</b></div><div><small>Office cash deductions</small><b>{money(spend.cash)}</b></div><div><small>Other bills / expenses</small><b>{money(spend.bills)}</b></div></div>
+          </section>
           <div className="dashboard-grid">
             <section className="panel attendance-panel"><div className="panel-heading"><div><span className="section-kicker">YOUR TEAM</span><h2>Daily attendance</h2></div><button className="text-button" onClick={() => setActiveTab('attendance')}>View attendance <ArrowRight size={15} /></button></div>
               <div className="panel-toolbar"><div className="date-control"><button className="mini-icon-button" aria-label="Previous day" onClick={() => changeDate(-1)}><ArrowLeft size={15} /></button><span>{displayDate}</span><button className="mini-icon-button" aria-label="Next day" onClick={() => changeDate(1)}><ArrowRight size={15} /></button></div><button className="button button-soft button-small" onClick={markAllPresent} disabled={!activeUsers.length || isMonthlyAttendanceLocked(selectedDate)}><Check size={14} /> Mark all present</button></div>
               <MemberAttendance users={filteredUsers.slice(0, 6)} allUsers={activeUsers} statuses={dayAttendance} onSetStatus={setStatus} locked={isMonthlyAttendanceLocked(selectedDate)} variant="overview" emptyAction={() => openUserModal()} />
               {activeUsers.length > 6 && <button className="table-footer-button" onClick={() => setActiveTab('attendance')}>See all {activeUsers.length} team members <ArrowRight size={14} /></button>}
             </section>
-            <section className="panel due-overview-panel cash-overview-panel"><div className="panel-heading"><div><span className="section-kicker">MONEY TRACKER</span><h2>Office cash summary</h2></div><button className="round-plus" aria-label="Add office cash record" onClick={openCashModal}><Plus size={17} /></button></div>
+            <section className="panel due-overview-panel cash-overview-panel"><div className="panel-heading"><div><span className="section-kicker">MONEY TRACKER</span><h2>Office cash summary</h2></div><button className="round-plus" aria-label="Add office cash record" onClick={openMonthlyCashModal}><Plus size={17} /></button></div>
               <div className="cash-overview-balance"><span>Cash currently held</span><b>{money(officeCashTotalBalance)}</b><div><span className="cash-added">+ {money(officeCashTotalAdded)} added</span><span className="cash-deducted">− {money(officeCashTotalDeducted)} deducted</span></div></div>
               {recentCashEntries.length ? <div className="cash-recent-list">{recentCashEntries.map((entry) => <div className="cash-recent-row" key={entry.id}><span className={`cash-recent-icon ${entry.type === 'deduction' ? 'cash-recent-out' : 'cash-recent-in'}`}>{entry.type === 'deduction' ? '−' : '+'}</span><span><b>{entry.reason}</b><small>{shortDate(entry.date || entry.createdAt)}</small></span><strong className={entry.type === 'deduction' ? 'cash-deducted' : 'cash-added'}>{entry.type === 'deduction' ? '− ' : '+ '}{money(entry.amount)}</strong></div>)}<button className="view-all-link" onClick={() => setActiveTab('office-cash')}>View cash ledger <ArrowRight size={14} /></button></div>
               : <div className="mini-empty"><span className="mini-empty-icon"><Banknote size={18} /></span><b>No office cash recorded</b><p>Start with the current balance and log every addition or deduction.</p><button onClick={() => setModal('cash-opening')}>Set opening balance <ArrowRight size={13} /></button></div>}
@@ -1039,10 +1058,10 @@ function TeamManager({ onSignOut }) {
             <CalendarGrid selectedMonth={selectedMonth} selectedDate={selectedDate} monthDays={monthDays} users={users} attendance={k50View.attendance} onSelect={setSelectedDate} />
             <div className="calendar-legend"><span><i className="legend-dot present-dot" /> Attendance recorded</span><span><i className="legend-dot selected-dot" /> Selected day</span></div>
           </section><section className="panel roster-panel"><div className="panel-heading roster-heading"><div><span className="section-kicker">DAILY ROSTER</span><h2>{shortDate(selectedDate, { weekday: 'short', month: 'short', day: 'numeric' })}</h2></div><button className="button button-soft button-small" onClick={markAllPresent} disabled={!activeUsers.length || isMonthlyAttendanceLocked(selectedDate)}><Check size={14} /> All present</button></div>{isMonthlyAttendanceLocked(selectedDate) && <div className="settings-footnote attendance-lock-note"><ShieldCheck size={15} /><span>Attendance for this month is locked.</span></div>}<MemberAttendance users={filteredUsers} allUsers={activeUsers} statuses={attendancePageDay} onSetStatus={setStatus} locked={isMonthlyAttendanceLocked(selectedDate)} emptyAction={() => openUserModal()} /></section></div>
-          <section className="panel ledger-panel attendance-people-panel"><div className="panel-heading ledger-heading"><div><span className="section-kicker">PER PERSON</span><h2>{monthLabel(selectedMonth)} summary</h2></div><span className="settings-count">{activeUsers.length} active</span></div><div className="table-scroll"><table><thead><tr><th>TEAM MEMBER</th><th>PRESENT</th><th>LEAVE</th><th>SHORT LEAVE</th><th>WFH</th><th>ABSENT</th></tr></thead><tbody>{activeUsers.map((member, index) => {
+          <section className="panel ledger-panel attendance-people-panel"><div className="panel-heading ledger-heading"><div><span className="section-kicker">PER PERSON</span><h2>{monthLabel(selectedMonth)} summary</h2></div><span className="settings-count">{activeUsers.length} active</span></div><div className="table-scroll"><table><thead><tr><th>TEAM MEMBER</th><th>PRESENT</th><th>LEAVE</th><th>SHORT LEAVE</th><th>WFH</th><th>ABSENT</th><th>LEAVE REMAINING</th></tr></thead><tbody>{activeUsers.map((member, index) => {
             const records = selectedMonthRecords.filter((record) => record.userId === member.id);
             const count = (status) => records.filter((record) => record.status === status).length;
-            return <tr key={member.id}><td><span className="person-cell"><Avatar name={member.name} index={index} small /><span><b>{member.name}</b><small>{member.role}</small></span></span></td><td>{count('present')}</td><td>{count('leave')}</td><td>{count('short leave')}</td><td>{count('wfh')}</td><td>{count('absent')}</td></tr>;
+            return <tr key={member.id}><td><span className="person-cell"><Avatar name={member.name} index={index} small /><span><b>{member.name}</b><small>{member.role}</small></span></span></td><td>{count('present')}</td><td>{count('leave')}</td><td>{count('short leave')}</td><td>{count('wfh')}</td><td>{count('absent')}</td><td><b>{leaveRemaining(member.id, selectedMonth.slice(0, 4))} / {ANNUAL_LEAVE_TOTAL}</b></td></tr>;
           })}</tbody></table></div></section>
           <section className="panel export-note"><span className="export-note-icon"><Download size={17} /></span><div><b>Take your records with you</b><p>Excel export includes daily details and per-person totals for {monthLabel(selectedMonth)}. Arrival times are recorded under Off time & breaks.</p></div><div className="export-note-actions"><button className="button button-quiet button-small" onClick={() => printReport(`attendance-${selectedMonth}`)}><Printer size={14} /> PDF</button><button className="button button-primary button-small" onClick={exportAttendance}><Download size={14} /> Excel</button></div></section>
         </>}
@@ -1068,10 +1087,14 @@ function TeamManager({ onSignOut }) {
 
         {activeTab === 'leaves' && <>
           <div className="welcome-row page-title-row"><div><div className="eyebrow">TEAM MANAGEMENT · TIME OFF</div><h1>Leave requests</h1><p className="page-subtitle">Track team leave dates, reasons, and the three required approvals.</p></div><div className="title-actions"><MonthNavigator month={recordsMonth} onChange={setRecordsMonth} /><button className="button button-primary" disabled={!activeUsers.length} onClick={() => { setEditingLeave(null); setModal('leave'); }}><Plus size={16} /> Add leave request</button></div></div>
-          <div className="stats-grid dues-stats"><StatCard label="Leave requests" value={monthLeaves.length} note={`Overlapping ${monthLabel(recordsMonth)}`} icon={CalendarDays} tone="blue" /><StatCard label="Awaiting approval" value={monthLeaves.filter((leave) => !leave.approvals?.teamLead || !leave.approvals?.itLead || !leave.approvals?.ceo).length} note="At least one approval pending" icon={Clock3} tone="amber" /><StatCard label="Fully approved" value={monthLeaves.filter((leave) => leave.approvals?.teamLead && leave.approvals?.itLead && leave.approvals?.ceo).length} note="All three approvals complete" icon={CheckCheck} tone="green" /><StatCard label="On leave today" value={activeUsers.filter((member) => leaves.some((leave) => leave.userId === member.id && leave.startDate <= today() && leave.endDate >= today())).length} note={shortDate(today(), { month: 'short', day: 'numeric' })} icon={Users} tone="violet" /></div>
+          <div className="stats-grid dues-stats"><StatCard label="Leave requests" value={monthLeaves.length} note={`Overlapping ${monthLabel(recordsMonth)}`} icon={CalendarDays} tone="blue" /><StatCard label="Awaiting approval" value={monthLeaves.filter((leave) => !leave.approvals?.teamLead || !leave.approvals?.itLead || !leave.approvals?.ceo).length} note="At least one approval pending" icon={Clock3} tone="amber" /><StatCard label="Fully approved" value={monthLeaves.filter((leave) => leave.approvals?.teamLead && leave.approvals?.itLead && leave.approvals?.ceo).length} note="All three approvals complete" icon={CheckCheck} tone="green" /><StatCard label="On leave today" value={activeUsers.filter((member) => attendanceStatus(k50View.attendance[k50Today]?.[member.id]) === 'leave').length} note={shortDate(today(), { month: 'short', day: 'numeric' })} icon={Users} tone="violet" /></div>
           <section className="panel ledger-panel"><div className="panel-heading ledger-heading"><div><span className="section-kicker">LEAVE REGISTER</span><h2>{monthLabel(recordsMonth)} · leave history</h2></div><button className="button button-primary button-small" disabled={!activeUsers.length} onClick={() => { setEditingLeave(null); setModal('leave'); }}><Plus size={15} /> Add leave request</button></div>
-            {monthLeaves.length ? <div className="table-scroll"><table><thead><tr><th>LEAVE DATES</th><th>TEAM MEMBER</th><th>REASON</th><th>TEAM LEAD</th><th>IT LEAD</th><th>CEO</th><th>ACTIONS</th></tr></thead><tbody>{[...monthLeaves].sort((a, b) => (b.startDate || '').localeCompare(a.startDate || '')).map((leave, index) => { const member = users.find((user) => user.id === leave.userId); return <tr key={leave.id}><td>{leave.startDate === leave.endDate ? shortDate(leave.startDate) : `${shortDate(leave.startDate)} – ${shortDate(leave.endDate)}`}</td><td><span className="person-cell"><Avatar name={member?.name || '?'} index={index} small /><span><b>{member?.name || 'Removed member'}</b><small>{member?.role || 'Archived profile'}</small></span></span></td><td className="leave-reason-cell">{leave.reason}</td>{[['teamLead', 'Team Lead'], ['itLead', 'IT Lead'], ['ceo', 'CEO']].map(([key, label]) => <td key={key}><label className="leave-approval"><input type="checkbox" aria-label={`${label} approval for ${member?.name || 'leave request'}`} checked={Boolean(leave.approvals?.[key])} onChange={() => updateLeaveApproval(leave, key)} /><span className={leave.approvals?.[key] ? 'approval-done' : ''}>{leave.approvals?.[key] ? 'Approved' : 'Pending'}</span></label></td>)}<td className="row-actions"><button className="row-menu" title="Edit leave request" aria-label="Edit leave request" onClick={() => { setEditingLeave(leave); setModal('leave'); }}><Pencil size={14} /></button><button className="row-menu" title="Remove leave request" aria-label="Remove leave request" onClick={() => removeLeave(leave)}><X size={15} /></button></td></tr>; })}</tbody></table></div> : <EmptyState icon={CalendarDays} title={`No leave requests in ${monthLabel(recordsMonth)}`} description="Add a team member’s leave dates and reason, then track Team Lead, IT Lead, and CEO approval here." action={<button className="button button-primary button-small" disabled={!activeUsers.length} onClick={() => { setEditingLeave(null); setModal('leave'); }}><Plus size={15} /> Add leave request</button>} />}
+            {monthLeaves.length ? <div className="table-scroll"><table><thead><tr><th>LEAVE DATES</th><th>TEAM MEMBER</th><th>TYPE</th><th>REASON</th><th>TEAM LEAD</th><th>IT LEAD</th><th>CEO</th><th>ACTIONS</th></tr></thead><tbody>{[...monthLeaves].sort((a, b) => (b.startDate || '').localeCompare(a.startDate || '')).map((leave, index) => { const member = users.find((user) => user.id === leave.userId); return <tr key={leave.id}><td>{leave.startDate === leave.endDate ? shortDate(leave.startDate) : `${shortDate(leave.startDate)} – ${shortDate(leave.endDate)}`}</td><td><span className="person-cell"><Avatar name={member?.name || '?'} index={index} small /><span><b>{member?.name || 'Removed member'}</b><small>{member?.role || 'Archived profile'}</small></span></span></td><td>{leave.type === 'sick' ? 'Sick' : leave.type === 'casual' ? 'Casual' : 'Unspecified'}</td><td className="leave-reason-cell">{leave.reason}</td>{[['teamLead', 'Team Lead'], ['itLead', 'IT Lead'], ['ceo', 'CEO']].map(([key, label]) => <td key={key}><label className="leave-approval"><input type="checkbox" aria-label={`${label} approval for ${member?.name || 'leave request'}`} checked={Boolean(leave.approvals?.[key])} onChange={() => updateLeaveApproval(leave, key)} /><span className={leave.approvals?.[key] ? 'approval-done' : ''}>{leave.approvals?.[key] ? 'Approved' : 'Pending'}</span></label></td>)}<td className="row-actions"><button className="row-menu" title="Edit leave request" aria-label="Edit leave request" onClick={() => { setEditingLeave(leave); setModal('leave'); }}><Pencil size={14} /></button><button className="row-menu" title="Remove leave request" aria-label="Remove leave request" onClick={() => removeLeave(leave)}><X size={15} /></button></td></tr>; })}</tbody></table></div> : <EmptyState icon={CalendarDays} title={`No leave requests in ${monthLabel(recordsMonth)}`} description="Add a team member’s leave dates and reason, then track Team Lead, IT Lead, and CEO approval here." action={<button className="button button-primary button-small" disabled={!activeUsers.length} onClick={() => { setEditingLeave(null); setModal('leave'); }}><Plus size={15} /> Add leave request</button>} />}
             {monthLeaves.length > 0 && <div className="ledger-footer"><span>{monthLeaves.length} leave {monthLeaves.length === 1 ? 'request' : 'requests'} · {monthLabel(recordsMonth)}</span><span>Approvals save as soon as they are checked.</span></div>}</section>
+          <section className="panel ledger-panel attendance-people-panel"><div className="panel-heading ledger-heading"><div><span className="section-kicker">ANNUAL LEAVE</span><h2>{recordsMonth.slice(0, 4)} · remaining leave</h2></div><span className="settings-count">{ANNUAL_LEAVE_TOTAL} days per year</span></div>
+            <div className="table-scroll"><table><thead><tr><th>TEAM MEMBER</th><th>LEAVE REMAINING</th></tr></thead><tbody>{activeUsers.map((member) => <tr key={member.id}><td>{member.name}</td><td className="amount-cell">{leaveRemaining(member.id, recordsMonth.slice(0, 4))} / {ANNUAL_LEAVE_TOTAL}</td></tr>)}</tbody></table></div>
+            <div className="ledger-footer"><span>From 4 Jan 2027, completed Monday–Friday dates without attendance use leave until the allowance is exhausted. Approved requests reserve weekdays.</span><span>Annual allocation · 10 sick + 20 casual</span></div>
+          </section>
         </>}
 
         {activeTab === 'dues' && <>
@@ -1153,7 +1176,7 @@ function TeamManager({ onSignOut }) {
     {modal === 'equipment' && <EquipmentModal item={editingEquipment} onClose={closeModal} onSave={saveEquipment} />}
     {modal === 'office-equipment' && <EquipmentModal item={editingOfficeEquipment} office onClose={closeModal} onSave={saveOfficeEquipment} />}
     {modal === 'demand' && <DemandModal demand={editingDemand} users={users} initialDate={defaultDateForMonth(recordsMonth)} onClose={closeModal} onSave={saveDemand} />}
-    {(modal === 'cash' || modal === 'cash-opening') && <CashEntryModal initialType={modal === 'cash-opening' ? 'opening' : 'addition'} initialDate={defaultDateForMonth(recordsMonth)} openingExists={cashEntries.some((entry) => entry.type === 'opening')} onClose={closeModal} onSave={saveCashEntry} />}
+    {(modal === 'cash' || modal === 'cash-opening') && <CashEntryModal initialType={modal === 'cash-opening' ? 'opening' : 'addition'} initialDate={defaultDateForMonth(cashContextMonth || recordsMonth)} selectedMonth={cashContextMonth} openingExists={cashEntries.some((entry) => entry.type === 'opening')} onClose={closeModal} onSave={saveCashEntry} />}
     {modal === 'offTime' && editingOffTime && <OffTimeModal user={editingOffTime.user} date={offTimeDate} record={editingOffTime.record} locked={offTimeDateLocked} onClose={closeModal} onSave={saveOffTime} />}
     {modal === 'leave' && <LeaveModal leave={editingLeave} users={users} initialDate={defaultDateForMonth(recordsMonth)} onClose={closeModal} onSave={saveLeave} />}
     {notice && <div className="toast"><span><Check size={14} /></span>{notice}</div>}

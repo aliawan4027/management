@@ -555,6 +555,14 @@ tr:last-child td { border-bottom: 0; }
 .cash-recent-row small { color: #909990; font-size: 10px; }
 .cash-recent-row strong { font-size: 11px; white-space: nowrap; }
 .cash-overview-panel .view-all-link { margin-top: 8px; }
+.monthly-spend-panel { margin-bottom: 16px; }
+.spend-breakdown { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-top: 16px; }
+.spend-breakdown > div { display: grid; gap: 5px; padding: 12px; border: 1px solid #e5ebe3; border-radius: 9px; background: #f7f9f6; }
+.spend-breakdown small { color: #647166; font-size: 12px; }
+.spend-breakdown b { color: #304a38; font-size: 18px; }
+@media (max-width: 640px) {
+  .spend-breakdown { grid-template-columns: 1fr; gap: 6px; }
+}
 .leave-approval { display: inline-flex; align-items: center; gap: 6px; color: #7d887e; font-size: 11px; white-space: nowrap; }
 .leave-approval input { width: 15px; height: 15px; accent-color: #467451; }
 .leave-approval .approval-done { color: #47734f; font-weight: 650; }
