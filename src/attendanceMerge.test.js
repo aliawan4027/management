@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mergeAttendance, pairPunches, recentPunchDays } from './attendanceMerge.js';
+import { mergeAttendance, pairPunches, recentPunchDays, toggleAttendanceMark } from './attendanceMerge.js';
 
 const at = (time) => `2026-06-15T${time}:00+05:00`;
 const atSeconds = (time) => `2026-06-15T${time}+05:00`;
@@ -22,6 +22,35 @@ test('Saturday and Sunday fingerprint days are visible and merge into attendance
   assert.equal(result.attendance['2027-01-10'].a.status, 'present');
   assert.equal(result.offTimes.find((item) => item.date === '2027-01-09').departureTime, '17:00');
   assert.equal(result.offTimes.find((item) => item.date === '2027-01-10').needsReview, true);
+});
+
+test('tapping present or absent again clears that mark', () => {
+  assert.deepEqual(toggleAttendanceMark({ status: 'present' }, 'present'), { status: '', manualOverride: true });
+  assert.deepEqual(toggleAttendanceMark('absent', 'absent'), { status: '', manualOverride: true });
+  assert.deepEqual(toggleAttendanceMark({ status: 'present' }, 'absent'), { status: 'absent' });
+  assert.deepEqual(toggleAttendanceMark({ status: 'leave' }, 'leave'), { status: '', manualOverride: true });
+  assert.deepEqual(toggleAttendanceMark({ status: 'short leave' }, 'short leave'), { status: '', manualOverride: true });
+  assert.deepEqual(toggleAttendanceMark({ status: 'wfh' }, 'wfh'), { status: '', manualOverride: true });
+});
+
+test('cleared manual mark suppresses a device Present mark for that day', () => {
+  const result = mergeAttendance({
+    logs: [{ k50UserId: '1', date: '2027-01-04', time: '09:00:00' }],
+    mappings: [{ k50UserId: '1', memberId: 'a' }],
+    attendance: { '2027-01-04': { a: { status: '', manualOverride: true } } },
+    isDayClosed: () => true,
+  });
+  assert.deepEqual(result.attendance['2027-01-04'].a, { status: '', manualOverride: true });
+});
+
+test('a weekend overtime scan marks only the member who scanned', () => {
+  const result = mergeAttendance({
+    logs: [{ k50UserId: '1', date: '2027-01-02', time: '09:00:00' }],
+    mappings: [{ k50UserId: '1', memberId: 'a' }],
+    isDayClosed: () => true,
+  });
+  assert.equal(result.attendance['2027-01-02'].a.status, 'present');
+  assert.equal(result.attendance['2027-01-02'].b, undefined);
 });
 
 test('early next-day punch closes the prior shift, then a later punch starts the new day', () => {

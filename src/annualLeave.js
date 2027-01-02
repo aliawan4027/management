@@ -36,6 +36,8 @@ export function applyAnnualLeave(attendance, leaves, years, { members = [], toda
       for (let ms = Date.parse(start + 'T00:00:00Z'); ms <= Date.parse(end + 'T00:00:00Z'); ms += 86400000) {
         const date = new Date(ms).toISOString().slice(0, 10);
         if (!isWorkday(date)) continue;
+        const recorded = attendance[date]?.[leave.userId];
+        if (recorded?.manualOverride && !statusOf(recorded)) continue;
         const key = JSON.stringify([date, leave.userId]);
         if (!requests.has(key)) requests.set(key, ['sick', 'casual'].includes(leave.type) ? leave.type : null);
       }
@@ -67,7 +69,8 @@ export function applyAnnualLeave(attendance, leaves, years, { members = [], toda
         for (const member of memberDates) {
           if (date < member.joined || (member.left && date >= member.left) || (member.inactive && !member.left)) continue;
           const key = JSON.stringify([date, member.id]);
-          if (!candidates.has(key) && !statusOf(attendance[date]?.[member.id])) candidates.set(key, null);
+          const recorded = attendance[date]?.[member.id];
+          if (!candidates.has(key) && !statusOf(recorded) && !recorded?.manualOverride) candidates.set(key, null);
         }
       }
     }

@@ -10,7 +10,7 @@ import { onAuthStateChanged, signInWithEmailAndPassword, signOut as firebaseSign
 import companyLogo from './basegrid_logo_fun_banner.png';
 import { auth, FIREBASE_LOGIN_EMAIL } from './firebase.js';
 import { mergeLocalRecords, subscribeToBucket, unpackBucket, writeBucketDiff } from './firebaseStore.js';
-import { mergeAttendance, recentPunchDays } from './attendanceMerge.js';
+import { mergeAttendance, recentPunchDays, toggleAttendanceMark } from './attendanceMerge.js';
 import { ANNUAL_LEAVE_TOTAL, applyAnnualLeave, leaveAllowance, leaveBonus } from './annualLeave.js';
 import { monthlySpend } from './monthlySpend.js';
 import { hoursPeriod, summarizeHours, workedMinutes } from './hoursSummary.js';
@@ -835,7 +835,10 @@ function TeamManager({ onSignOut }) {
   };
   const setStatus = (userId, status) => {
     if (isMonthlyAttendanceLocked(selectedDate)) { notify('This month is closed. Attendance can no longer be changed.'); return; }
-    setAttendance((current) => ({ ...current, [selectedDate]: { ...(current[selectedDate] || {}), [userId]: { status } } }));
+    const displayedValue = k50View.attendance[selectedDate]?.[userId];
+    setAttendance((current) => ({ ...current, [selectedDate]: {
+      ...(current[selectedDate] || {}), [userId]: toggleAttendanceMark(displayedValue, status),
+    } }));
   };
   const markAllPresent = () => {
     if (isMonthlyAttendanceLocked(selectedDate)) { notify('This month is closed. Attendance can no longer be changed.'); return; }
@@ -1363,7 +1366,7 @@ function MemberAttendance({ users, allUsers, statuses, onSetStatus, locked, vari
     const mark = (value) => {
       onSetStatus(user.id, value);
     };
-    return <div className="attendance-row" key={user.id}><span className="person-cell"><Avatar name={user.name} index={index} small /><span><b>{user.name}</b><small>{user.role}</small></span></span><span className={`attendance-state ${status ? `state-${status.replace(' ', '-')}` : 'state-unmarked'}`}><i />{attendanceStatusLabel(status)}{record.needsReview && <small className="k50-review">Needs review</small>}</span>{variant === 'overview' ? <span className="attendance-actions"><select className="attendance-mark-select" aria-label={`Mark attendance for ${user.name}`} value={status} disabled={locked} onChange={(event) => { if (event.target.value) mark(event.target.value); }}><option value="" disabled>Mark status…</option>{attendanceStatuses.map((value) => <option key={value} value={value}>{attendanceStatusLabel(value)}</option>)}</select></span> : <span className="attendance-actions">{attendanceStatuses.map((value) => <button key={value} title={`Mark ${attendanceStatusLabel(value)}`} aria-label={`${user.name}: mark ${attendanceStatusLabel(value)}`} disabled={locked} className={`attend-button attend-${value.replace(' ', '-')} ${status === value ? 'attend-selected' : ''}`} onClick={() => mark(value)}><span aria-hidden="true">{attendanceLabels[value]}</span></button>)}</span>}</div>;
+    return <div className="attendance-row" key={user.id}><span className="person-cell"><Avatar name={user.name} index={index} small /><span><b>{user.name}</b><small>{user.role}</small></span></span><span className={`attendance-state ${status ? `state-${status.replace(' ', '-')}` : 'state-unmarked'}`}><i />{attendanceStatusLabel(status)}{record.needsReview && <small className="k50-review">Needs review</small>}</span>{variant === 'overview' ? <span className="attendance-actions"><select className="attendance-mark-select" aria-label={`Mark attendance for ${user.name}`} value={status} disabled={locked} onChange={(event) => { if (event.target.value) mark(event.target.value); }}><option value="" disabled>Mark status…</option>{attendanceStatuses.map((value) => <option key={value} value={value}>{attendanceStatusLabel(value)}</option>)}</select></span> : <span className="attendance-actions">{attendanceStatuses.map((value) => { const canClear = status === value; return <button key={value} title={canClear ? `Clear ${attendanceStatusLabel(value)} mark` : `Mark ${attendanceStatusLabel(value)}`} aria-label={canClear ? `${user.name}: clear ${attendanceStatusLabel(value)} mark` : `${user.name}: mark ${attendanceStatusLabel(value)}`} aria-pressed={status === value} disabled={locked} className={`attend-button attend-${value.replace(' ', '-')} ${status === value ? 'attend-selected' : ''}`} onClick={() => mark(value)}><span aria-hidden="true">{attendanceLabels[value]}</span></button>; })}</span>}</div>;
   })}</div>;
 }
 

@@ -96,6 +96,28 @@ test('reward days are per member and year and extend the combined allowance', ()
   assert.equal(result.balances['2027'].a, 0);
 });
 
+test('a manually cleared attendance mark stays unmarked instead of becoming automatic leave', () => {
+  const attendance = { '2027-01-04': { a: { status: '', manualOverride: true } } };
+  const result = applyAnnualLeave(attendance, [], ['2027'], {
+    members: [{ id: 'a' }],
+    today: '2027-01-06',
+  });
+  assert.deepEqual(result.attendance['2027-01-04'].a, { status: '', manualOverride: true });
+  assert.equal(result.attendance['2027-01-05'].a.status, 'leave');
+  assert.equal(result.balances['2027'].a, 29);
+});
+
+test('weekend overtime does not infer leave for any member', () => {
+  const attendance = { '2027-01-02': { a: 'present' } };
+  const result = applyAnnualLeave(attendance, [], ['2027'], {
+    members: [{ id: 'a' }, { id: 'b' }],
+    today: '2027-01-04',
+  });
+  assert.equal(result.attendance['2027-01-02'].a, 'present');
+  assert.equal(result.attendance['2027-01-02'].b, undefined);
+  assert.equal(result.attendance['2027-01-03'], undefined);
+});
+
 test('monthly spend includes deductions and bills only in the selected month', () => {
   const cash = [
     { type: 'addition', amount: 1000, date: '2027-01-01' },

@@ -21,6 +21,13 @@ function logTimestamp(log) {
     ? `${log.date}T${log.time}+05:00` : log.timestamp;
 }
 
+export function toggleAttendanceMark(currentValue, selectedStatus) {
+  const currentStatus = typeof currentValue === 'string' ? currentValue : currentValue?.status;
+  return currentStatus === selectedStatus
+    ? { status: '', manualOverride: true }
+    : { status: selectedStatus };
+}
+
 // Include unmapped scans so the date picker can explain why a day has no members.
 export function recentPunchDays(logs = [], mappings = []) {
   const mapped = new Set(mappings.filter((item) => item.memberId).map((item) => String(item.k50UserId)));
@@ -142,10 +149,11 @@ export function mergeAttendance({ logs = [], mappings = [], attendance = {}, off
   const mergedAttendance = Object.fromEntries(Object.entries(attendance).map(([date, day]) => [date, { ...day }]));
   for (const [key, { date, memberId, timestamps }] of groups) {
     const manualStatus = attendance[date]?.[memberId];
+    const manuallyCleared = Boolean(manualStatus?.manualOverride) && !manualStatus?.status;
     const manualTiming = timingByDay.has(key);
     const paired = pairPunches(timestamps, isDayClosed(date));
     if (!paired) continue;
-    if (manualStatus == null || manualStatus === '') {
+    if (!manuallyCleared && (manualStatus == null || manualStatus === '')) {
       mergedAttendance[date] ||= {};
       mergedAttendance[date][memberId] = { status: 'present', source: 'device', needsReview: paired.needsReview };
     }
