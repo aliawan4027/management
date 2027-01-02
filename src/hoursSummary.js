@@ -17,10 +17,21 @@ export const workedMinutes = (record) => {
 export function hoursPeriod(date, mode) {
   const ms = dateMs(date);
   const day = new Date(ms).getUTCDay();
-  const start = mode === 'month' ? date.slice(0, 7) + '-01' : dateString(ms - ((day + 6) % 7) * DAY);
-  const end = mode === 'month'
-    ? dateString(Date.UTC(Number(date.slice(0, 4)), Number(date.slice(5, 7)), 0))
-    : dateString(dateMs(start) + 6 * DAY);
+  const year = Number(date.slice(0, 4));
+  const month = Number(date.slice(5, 7));
+  let start;
+  let end;
+  if (mode === 'week') {
+    start = dateString(ms - ((day + 6) % 7) * DAY);
+    end = dateString(dateMs(start) + 6 * DAY);
+  } else {
+    const firstMonth = mode === 'quarter' ? Math.floor((month - 1) / 3) * 3 + 1
+      : mode === 'half-year' ? (month <= 6 ? 1 : 7)
+        : mode === 'year' ? 1 : month;
+    const span = mode === 'quarter' ? 3 : mode === 'half-year' ? 6 : mode === 'year' ? 12 : 1;
+    start = `${year}-${String(firstMonth).padStart(2, '0')}-01`;
+    end = dateString(Date.UTC(year, firstMonth - 1 + span, 0));
+  }
   const dates = [];
   let workingDays = 0;
   for (let current = dateMs(start); current <= dateMs(end); current += DAY) {

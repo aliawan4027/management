@@ -255,7 +255,7 @@ function UserModal({ user, onClose, onSave }) {
     <form onSubmit={submit} className="form-stack">
       <label className="field"><span>Full name <b>*</b></span><input autoFocus value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Alex Morgan" required /></label>
       <div className="form-grid"><label className="field"><span>Contact <small>Optional</small></span><input value={contact} onChange={(e) => setContact(e.target.value)} placeholder="Phone or email" /></label>
-        <label className="field"><span>Role</span><select value={role} onChange={(e) => setRole(e.target.value)}><option>Team member</option><option>Manager</option><option>Administrator</option><option>Other</option></select></label></div>
+        <label className="field"><span>Role</span><select value={role} onChange={(e) => setRole(e.target.value)}><option>Team member</option><option>Team Lead (Tekla)</option><option>PM Estimator Team</option><option>Tekla Team</option><option>IT Team</option><option>Office Boy</option><option>Team Lead (Estimation)</option><option>Team Lead (IT)</option><option>Manager</option><option>Administrator</option><option>Other</option></select></label></div>
       <div className="modal-actions"><button className="button button-quiet" type="button" onClick={onClose}>Cancel</button><button className="button button-primary" type="submit">{user ? <><Check size={16} /> Save changes</> : <><Plus size={16} /> Add member</>}</button></div>
     </form>
   </Modal>;
@@ -662,13 +662,20 @@ function TeamManager({ onSignOut }) {
   const offTimeWeekEnd = dateOffset(offTimeWeekStart, 6);
   const weekPeriod = hoursPeriod(offTimeDate, 'week');
   const monthPeriod = hoursPeriod(offTimeDate, 'month');
-  const selectedHoursPeriod = hoursMode === 'month' ? monthPeriod : weekPeriod;
-  const offTimeSummaryUsers = users.filter((member) => member.active !== false || member.id === hoursMember || k50View.offTimes.some((record) => record.userId === member.id && (record.date?.slice(0, 7) === offTimeMonth || (record.date >= offTimeWeekStart && record.date <= offTimeWeekEnd))));
+  const quarterPeriod = hoursPeriod(offTimeDate, 'quarter');
+  const halfYearPeriod = hoursPeriod(offTimeDate, 'half-year');
+  const yearPeriod = hoursPeriod(offTimeDate, 'year');
+  const periodsByMode = { week: weekPeriod, month: monthPeriod, quarter: quarterPeriod, 'half-year': halfYearPeriod, year: yearPeriod };
+  const selectedHoursPeriod = periodsByMode[hoursMode];
+  const offTimeSummaryUsers = users.filter((member) => member.active !== false || member.id === hoursMember || k50View.offTimes.some((record) => record.userId === member.id && record.date >= selectedHoursPeriod.start && record.date <= selectedHoursPeriod.end));
   const offTimeSummary = offTimeSummaryUsers.map((member) => {
     const eligibleLogs = k50View.offTimes.filter((record) => record.userId === member.id && ['present', 'short leave'].includes(attendanceStatus(k50View.attendance[record.date]?.[member.id]))).map((record) => withLegacyArrival(record, attendance));
     const week = summarizeHours(eligibleLogs, weekPeriod);
     const month = summarizeHours(eligibleLogs, monthPeriod);
-    return { member, weekMinutes: week.minutes, monthMinutes: month.minutes, monthDays: month.days, week, month };
+    const quarter = summarizeHours(eligibleLogs, quarterPeriod);
+    const halfYear = summarizeHours(eligibleLogs, halfYearPeriod);
+    const year = summarizeHours(eligibleLogs, yearPeriod);
+    return { member, weekMinutes: week.minutes, monthMinutes: month.minutes, monthDays: month.days, week, month, quarter, halfYear, year };
   });
   const visibleHoursSummary = offTimeSummary.filter(({ member }) => hoursMember === 'all' || member.id === hoursMember);
   const selectedHoursMember = users.find((member) => member.id === hoursMember);
@@ -1130,7 +1137,8 @@ function TeamManager({ onSignOut }) {
           <HoursSummaryPanel mode={hoursMode} onMode={setHoursMode} memberId={hoursMember} onMember={setHoursMember}
             members={offTimeSummaryUsers} rows={visibleHoursSummary} period={selectedHoursPeriod}
             selectedMember={selectedHoursMember} details={memberHoursDetails}
-            onMove={(delta) => setOffTimeDate(hoursMode === 'week' ? dateOffset(offTimeDate, delta * 7) : moveMonth(offTimeMonth, delta) + '-01')} />
+            onMove={(delta) => setOffTimeDate(hoursMode === 'week' ? dateOffset(offTimeDate, delta * 7)
+              : moveMonth(offTimeMonth, delta * ({ month: 1, quarter: 3, 'half-year': 6, year: 12 }[hoursMode] || 1)) + '-01')} />
         </>}
 
         {activeTab === 'leaves' && <>
@@ -1235,18 +1243,24 @@ function TeamManager({ onSignOut }) {
 }
 
 function HoursSummaryPanel({ mode, onMode, memberId, onMember, members, rows, period, onMove, selectedMember, details }) {
+  const periodNames = { week: 'Week', month: 'Month', quarter: 'Quarter', 'half-year': '6 months', year: 'Full year' };
+  const periodTitle = mode === 'month' ? monthLabel(period.start.slice(0, 7))
+    : mode === 'week' ? `${shortDate(period.start)} – ${shortDate(period.end)}`
+      : mode === 'quarter' ? `Q${Math.ceil(Number(period.start.slice(5, 7)) / 3)} · ${period.start.slice(0, 4)}`
+        : mode === 'half-year' ? `${period.start.slice(5, 7) === '01' ? 'Jan – Jun' : 'Jul – Dec'} · ${period.start.slice(0, 4)}`
+          : period.start.slice(0, 4);
   return <section className="panel ledger-panel hours-summary-panel">
     <div className="panel-heading ledger-heading"><div><span className="section-kicker">HOURS SUMMARY · PER PERSON</span><h2>Working hours</h2></div>
       <label className="field hours-member-filter"><span>Team member</span><select value={memberId} onChange={(event) => onMember(event.target.value)}><option value="all">All members</option>{members.map((member) => <option key={member.id} value={member.id}>{member.name}{member.active === false ? ' (former)' : ''}</option>)}</select></label>
     </div>
     <div className="hours-period-controls">
-      <div className="hours-mode" aria-label="Summary period"><button type="button" aria-pressed={mode === 'week'} onClick={() => onMode('week')}>Week</button><button type="button" aria-pressed={mode === 'month'} onClick={() => onMode('month')}>Month</button></div>
-      <div className="hours-period-nav"><button className="mini-icon-button" aria-label={`Previous ${mode}`} onClick={() => onMove(-1)}><ArrowLeft size={15} /></button><b>{mode === 'month' ? monthLabel(period.start.slice(0, 7)) : `${shortDate(period.start)} – ${shortDate(period.end)}`}</b><button className="mini-icon-button" aria-label={`Next ${mode}`} onClick={() => onMove(1)}><ArrowRight size={15} /></button></div>
+      <div className="hours-mode" aria-label="Summary period">{Object.entries(periodNames).map(([key, label]) => <button key={key} type="button" aria-pressed={mode === key} onClick={() => onMode(key)}>{label}</button>)}</div>
+      <div className="hours-period-nav"><button className="mini-icon-button" aria-label={`Previous ${periodNames[mode]}`} onClick={() => onMove(-1)}><ArrowLeft size={15} /></button><b>{periodTitle}</b><button className="mini-icon-button" aria-label={`Next ${periodNames[mode]}`} onClick={() => onMove(1)}><ArrowRight size={15} /></button></div>
     </div>
-    <p className="hours-target-note">{period.workingDays} weekdays × 8h = {formatHours(period.targetMinutes)} target for the full {mode}. Weekend hours count toward net hours. CR is surplus and DR is shortfall.</p>
+    <p className="hours-target-note">{period.workingDays} weekdays × 8h = {formatHours(period.targetMinutes)} target for the full {periodNames[mode].toLowerCase()}. Weekend hours count toward net hours. CR is surplus and DR is shortfall.</p>
     <div className="table-scroll"><table><thead><tr><th>TEAM MEMBER</th><th>WEEK</th><th>MONTH</th><th>WEEKEND HOURS</th><th>CR</th><th>DR</th><th>DAYS LOGGED</th></tr></thead>
-      <tbody>{rows.map(({ member, week, month }, index) => {
-        const totals = mode === 'week' ? week : month;
+      <tbody>{rows.map(({ member, week, month, quarter, halfYear, year }, index) => {
+        const totals = { week, month, quarter, 'half-year': halfYear, year }[mode];
         return <tr key={member.id}><td><span className="person-cell"><Avatar name={member.name} index={index} small /><span><b>{member.name}</b><small>{member.role}{member.active === false ? ' · Former member' : ''}</small></span></span></td>
           <td className="amount-cell">{formatHours(week.minutes)}</td><td className="amount-cell">{formatHours(month.minutes)}</td><td className="amount-cell">{formatHours(totals.weekendMinutes)}</td><td className="hours-credit">{formatHours(totals.credit)}</td><td className="hours-debit">{formatHours(totals.debit)}</td><td>{totals.days}</td></tr>;
       })}</tbody></table></div>

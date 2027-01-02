@@ -19,6 +19,27 @@ test('months count weekdays including leap days without counting weekends', () =
   assert.equal(period.targetMinutes, 10080);
 });
 
+test('quarter, six month and year periods have calendar boundaries and weekday targets', () => {
+  const quarter = hoursPeriod('2027-05-17', 'quarter');
+  assert.equal(quarter.start, '2027-04-01');
+  assert.equal(quarter.end, '2027-06-30');
+  assert.equal(quarter.workingDays, quarter.dates.filter((date) => {
+    const day = new Date(date + 'T00:00:00Z').getUTCDay();
+    return day >= 1 && day <= 5;
+  }).length);
+  assert.equal(quarter.targetMinutes, quarter.workingDays * 480);
+
+  const firstHalf = hoursPeriod('2027-04-12', 'half-year');
+  assert.equal(firstHalf.start, '2027-01-01');
+  assert.equal(firstHalf.end, '2027-06-30');
+  const secondHalf = hoursPeriod('2027-10-12', 'half-year');
+  assert.equal(secondHalf.start, '2027-07-01');
+  assert.equal(secondHalf.end, '2027-12-31');
+  const year = hoursPeriod('2028-02-12', 'year');
+  assert.equal(year.start, '2028-01-01');
+  assert.equal(year.end, '2028-12-31');
+});
+
 test('credit and debit use complete net hours, with breaks deducted', () => {
   const period = hoursPeriod('2027-01-04', 'week');
   const records = [
