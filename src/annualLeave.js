@@ -2,6 +2,13 @@ const LIMITS = { sick: 10, casual: 20 };
 export const ANNUAL_LEAVE_TOTAL = LIMITS.sick + LIMITS.casual;
 export const LEAVE_START_DATE = '2027-01-04';
 
+export function leaveBonus(member, year) {
+  const days = member?.leaveBonuses?.[String(year)]?.days;
+  return Number.isSafeInteger(days) && days >= 0 ? days : 0;
+}
+
+export const leaveAllowance = (member, year) => ANNUAL_LEAVE_TOTAL + leaveBonus(member, year);
+
 const statusOf = (value) => {
   const status = typeof value === 'string' ? value : value?.status;
   return status === 'late' ? 'leave' : status === 'very late' ? 'present' : status;
@@ -18,6 +25,7 @@ const isWorkday = (date) => {
 export function applyAnnualLeave(attendance, leaves, years, { members = [], today } = {}) {
   const view = Object.fromEntries(Object.entries(attendance).map(([date, day]) => [date, { ...day }]));
   const balances = {};
+  const membersById = new Map(members.map((member) => [member.id, member]));
   for (const year of new Set(years.map(String))) {
     if (!/^\d{4}$/.test(year)) continue;
     const requests = new Map();
@@ -70,12 +78,12 @@ export function applyAnnualLeave(attendance, leaves, years, { members = [], toda
       const status = statusOf(original);
       if (status && !['leave', 'absent'].includes(status)) continue;
       const used = usage[memberId] || 0;
-      const available = used < ANNUAL_LEAVE_TOTAL;
+      const available = used < leaveAllowance(membersById.get(memberId), year);
       if (available) usage[memberId] = used + 1;
       view[date] ||= {};
       view[date][memberId] = { ...(typeof original === 'object' && original ? original : {}), status: available ? 'leave' : 'absent' };
     }
-    balances[year] = Object.fromEntries(Object.entries(usage).map(([id, used]) => [id, ANNUAL_LEAVE_TOTAL - used]));
+    balances[year] = Object.fromEntries(Object.entries(usage).map(([id, used]) => [id, leaveAllowance(membersById.get(id), year) - used]));
   }
   return { attendance: view, balances };
 }

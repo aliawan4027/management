@@ -921,3 +921,7 @@ tr:last-child td { border-bottom: 0; }
 .k50-mapping .table-scroll { margin-top: 12px; }
 .k50-mapping select { max-width: 100%; padding: 7px; border: 1px solid #dfe7dc; border-radius: 7px; background: white; }
 .k50-review { display: block; color: #986323; font-size: 11px; font-weight: 700; }
+.punch-dates { padding: 14px 18px; margin-bottom: 16px; }
+.punch-dates h2 { margin: 3px 0 0; font-size: 17px; }
+.punch-dates p { margin: 7px 0; color: #647166; font-size: 12px; }
+.punch-date-list { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 10px; }

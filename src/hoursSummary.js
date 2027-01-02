@@ -34,8 +34,12 @@ export function hoursPeriod(date, mode) {
 export function summarizeHours(records, period) {
   const complete = records.filter((record) => record.date >= period.start && record.date <= period.end && record.arrivalTime && record.departureTime);
   const minutes = complete.reduce((sum, record) => sum + workedMinutes(record), 0);
+  const weekendMinutes = complete.reduce((sum, record) => {
+    const day = new Date(dateMs(record.date)).getUTCDay();
+    return sum + (day === 0 || day === 6 ? workedMinutes(record) : 0);
+  }, 0);
   return {
-    minutes, days: new Set(complete.map((record) => record.date)).size,
+    minutes, weekendMinutes, days: new Set(complete.map((record) => record.date)).size,
     credit: Math.max(0, minutes - period.targetMinutes),
     debit: Math.max(0, period.targetMinutes - minutes),
   };

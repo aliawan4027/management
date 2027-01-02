@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { applyAnnualLeave } from './annualLeave.js';
+import { applyAnnualLeave, leaveAllowance, leaveBonus } from './annualLeave.js';
 import { monthlySpend } from './monthlySpend.js';
 
 const approvals = { teamLead: true, itLead: true, ceo: true };
@@ -78,6 +78,22 @@ test('automatic leave stops at 30 and respects membership dates', () => {
   assert.equal(result.attendance['2027-02-15'].a.status, 'absent');
   assert.equal(result.balances['2027'].b, 27);
   assert.equal(result.attendance['2027-02-04'].b, undefined);
+});
+
+test('reward days are per member and year and extend the combined allowance', () => {
+  const members = [
+    { id: 'a', leaveBonuses: { '2027': { days: 2, reason: 'Weekend work' } } },
+    { id: 'b' },
+  ];
+  assert.equal(leaveAllowance(members[0], '2027'), 32);
+  assert.equal(leaveAllowance(members[0], '2028'), 30);
+  assert.equal(leaveBonus({ leaveBonuses: { '2027': { days: -1 } } }, '2027'), 0);
+  const result = applyAnnualLeave({}, [], ['2027'], { members, today: '2027-02-18' });
+  assert.equal(result.attendance['2027-02-15'].a.status, 'leave');
+  assert.equal(result.attendance['2027-02-16'].a.status, 'leave');
+  assert.equal(result.attendance['2027-02-17'].a.status, 'absent');
+  assert.equal(result.attendance['2027-02-15'].b.status, 'absent');
+  assert.equal(result.balances['2027'].a, 0);
 });
 
 test('monthly spend includes deductions and bills only in the selected month', () => {

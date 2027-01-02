@@ -1,9 +1,28 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mergeAttendance, pairPunches } from './attendanceMerge.js';
+import { mergeAttendance, pairPunches, recentPunchDays } from './attendanceMerge.js';
 
 const at = (time) => `2026-06-15T${time}:00+05:00`;
 const atSeconds = (time) => `2026-06-15T${time}+05:00`;
+
+test('Saturday and Sunday fingerprint days are visible and merge into attendance', () => {
+  const logs = [
+    { k50UserId: '1', date: '2027-01-09', time: '09:00:00' },
+    { k50UserId: '1', date: '2027-01-09', time: '17:00:00' },
+    { k50UserId: '1', date: '2027-01-10', time: '10:00:00' },
+    { k50UserId: '2', date: '2027-01-10', time: '11:00:00' },
+  ];
+  const mappings = [{ k50UserId: '1', memberId: 'a' }];
+  assert.deepEqual(recentPunchDays(logs, mappings), [
+    { date: '2027-01-10', scans: 2, unmappedCount: 1 },
+    { date: '2027-01-09', scans: 2, unmappedCount: 0 },
+  ]);
+  const result = mergeAttendance({ logs, mappings, isDayClosed: () => true });
+  assert.equal(result.attendance['2027-01-09'].a.status, 'present');
+  assert.equal(result.attendance['2027-01-10'].a.status, 'present');
+  assert.equal(result.offTimes.find((item) => item.date === '2027-01-09').departureTime, '17:00');
+  assert.equal(result.offTimes.find((item) => item.date === '2027-01-10').needsReview, true);
+});
 
 test('first punch marks present without inventing a departure', () => {
   const result = pairPunches([at('09:00')], false);

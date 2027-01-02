@@ -27,14 +27,28 @@ test('credit and debit use complete net hours, with breaks deducted', () => {
     { date: '2027-01-11', arrivalTime: '09:00', departureTime: '18:00' },
   ];
   assert.equal(workedMinutes(records[0]), 480);
-  assert.deepEqual(summarizeHours(records, period), { minutes: 480, days: 1, credit: 0, debit: 1920 });
+  assert.deepEqual(summarizeHours(records, period), { minutes: 480, weekendMinutes: 0, days: 1, credit: 0, debit: 1920 });
   const full = Array.from({ length: 5 }, (_, i) => ({ date: period.dates[i], arrivalTime: '09:00', departureTime: '18:00' }));
-  assert.deepEqual(summarizeHours(full, period), { minutes: 2700, days: 5, credit: 300, debit: 0 });
+  assert.deepEqual(summarizeHours(full, period), { minutes: 2700, weekendMinutes: 0, days: 5, credit: 300, debit: 0 });
 });
 
 test('overnight shifts and zero balances are supported', () => {
   assert.equal(workedMinutes({ arrivalTime: '22:00', departureTime: '06:00' }), 480);
   const period = hoursPeriod('2027-01-04', 'week');
   const full = Array.from({ length: 5 }, (_, i) => ({ date: period.dates[i], arrivalTime: '09:00', departureTime: '17:00' }));
-  assert.deepEqual(summarizeHours(full, period), { minutes: 2400, days: 5, credit: 0, debit: 0 });
+  assert.deepEqual(summarizeHours(full, period), { minutes: 2400, weekendMinutes: 0, days: 5, credit: 0, debit: 0 });
+});
+
+test('weekend work contributes to credit without adding a target', () => {
+  const period = hoursPeriod('2027-01-09', 'week');
+  const weekdays = period.dates.slice(0, 5).map((date) => ({ date, arrivalTime: '09:00', departureTime: '17:00' }));
+  const weekend = [
+    { date: '2027-01-09', arrivalTime: '10:00', departureTime: '16:00', breaks: [{ start: '12:00', end: '13:00' }] },
+    { date: '2027-01-10', arrivalTime: '09:00', departureTime: '12:00' },
+  ];
+  assert.equal(period.targetMinutes, 2400);
+  assert.deepEqual(summarizeHours([...weekdays, ...weekend], period), {
+    minutes: 2880, weekendMinutes: 480, days: 7, credit: 480, debit: 0,
+  });
+  assert.equal(summarizeHours(weekend, hoursPeriod('2027-01-01', 'month')).weekendMinutes, 480);
 });

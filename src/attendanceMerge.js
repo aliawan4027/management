@@ -16,6 +16,27 @@ function punchDateTime(timestamp) {
   };
 }
 
+function logTimestamp(log) {
+  return /^\d{4}-\d{2}-\d{2}$/.test(log.date || '') && /^\d{2}:\d{2}:\d{2}$/.test(log.time || '')
+    ? `${log.date}T${log.time}+05:00` : log.timestamp;
+}
+
+// Include unmapped scans so the date picker can explain why a day has no members.
+export function recentPunchDays(logs = [], mappings = []) {
+  const mapped = new Set(mappings.filter((item) => item.memberId).map((item) => String(item.k50UserId)));
+  const days = new Map();
+  for (const log of logs) {
+    const punch = punchDateTime(logTimestamp(log));
+    if (!punch) continue;
+    const day = days.get(punch.date) || { date: punch.date, scans: 0, unmappedIds: new Set() };
+    day.scans++;
+    if (!mapped.has(String(log.k50UserId))) day.unmappedIds.add(String(log.k50UserId));
+    days.set(punch.date, day);
+  }
+  return [...days.values()].sort((a, b) => b.date.localeCompare(a.date)).slice(0, 7)
+    .map(({ date, scans, unmappedIds }) => ({ date, scans, unmappedCount: unmappedIds.size }));
+}
+
 export function pairPunches(timestamps, dayClosed) {
   const ordered = timestamps.map(punchDateTime).filter(Boolean).sort((a, b) => a.instant - b.instant);
   const punches = [];
@@ -69,8 +90,7 @@ export function mergeAttendance({ logs = [], mappings = [], attendance = {}, off
   const groups = new Map();
   for (const log of logs) {
     const memberId = mapping.get(String(log.k50UserId));
-    const timestamp = /^\d{4}-\d{2}-\d{2}$/.test(log.date || '') && /^\d{2}:\d{2}:\d{2}$/.test(log.time || '')
-      ? `${log.date}T${log.time}+05:00` : log.timestamp;
+    const timestamp = logTimestamp(log);
     const punch = punchDateTime(timestamp);
     if (!memberId || !punch) continue;
     const key = JSON.stringify([punch.date, memberId]);
