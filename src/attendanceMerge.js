@@ -46,7 +46,7 @@ export function pairPunches(timestamps, dayClosed) {
   if (!punches.length) return null;
   const result = {
     status: 'present', arrivalTime: punches[0].time, departureTime: '', breaks: [],
-    needsReview: false, inProgress: !dayClosed, openBreak: false,
+    needsReview: false, inProgress: !dayClosed, openBreak: false, departureNextDay: false,
   };
   if (punches.length === 1) {
     result.needsReview = dayClosed;
@@ -54,6 +54,14 @@ export function pairPunches(timestamps, dayClosed) {
   }
 
   const second = punches[1];
+  // A scan before 06:00 on the next Karachi date can close the previous day's shift.
+  if (second.date !== punches[0].date && second.secondsOfDay < 6 * 3600) {
+    result.departureTime = second.time;
+    result.departureNextDay = true;
+    result.needsReview = punches.length > 2;
+    result.inProgress = false;
+    return result;
+  }
   if (second.secondsOfDay < 12 * 3600) {
     result.needsReview = true;
     result.inProgress = false;
@@ -79,6 +87,7 @@ export function pairPunches(timestamps, dayClosed) {
     return result;
   }
   result.departureTime = fourth.time;
+  result.departureNextDay = fourth.date !== punches[0].date;
   result.needsReview = punches.length > 4;
   result.inProgress = false;
   return result;
@@ -97,8 +106,40 @@ export function mergeAttendance({ logs = [], mappings = [], attendance = {}, off
     if (!groups.has(key)) groups.set(key, { date: punch.date, memberId, timestamps: [] });
     groups.get(key).timestamps.push(timestamp);
   }
-  const mergedAttendance = Object.fromEntries(Object.entries(attendance).map(([date, day]) => [date, { ...day }]));
   const timingByDay = new Map(offTimes.map((record) => [JSON.stringify([record.date, record.userId]), { ...record }]));
+  // Attach early morning scans to the previous calendar day when that member
+  // has an incomplete, valid punch sequence. Leave their later punches on
+  // the current date so the next shift starts there.
+  const memberGroups = new Map();
+  for (const group of groups.values()) {
+    const current = memberGroups.get(group.memberId) || new Map();
+    current.set(group.date, group);
+    memberGroups.set(group.memberId, current);
+  }
+  for (const [memberId, dates] of memberGroups) {
+    for (const [date, group] of [...dates].sort(([a], [b]) => a.localeCompare(b))) {
+      const previousDate = new Date(Date.parse(date + 'T00:00:00Z') - 86400000).toISOString().slice(0, 10);
+      const previous = dates.get(previousDate);
+      if (!previous) continue;
+      const manualStatus = attendance[previousDate]?.[memberId];
+      const status = typeof manualStatus === 'string' ? manualStatus : manualStatus?.status;
+      const manualTiming = timingByDay.has(JSON.stringify([previousDate, memberId]));
+      if (manualTiming || (status && status !== 'present')) continue;
+      const previousPunches = previous.timestamps.map(punchDateTime).filter(Boolean).sort((a, b) => a.instant - b.instant);
+      const previousSecond = previousPunches[1];
+      const hasOpenSequence = previousPunches.length === 1
+        || (previousSecond && previousSecond.secondsOfDay >= 12 * 3600 && previousSecond.secondsOfDay <= 15 * 3600 && previousPunches.length < 4);
+      if (!hasOpenSequence) continue;
+      const early = group.timestamps.map((timestamp) => ({ timestamp, punch: punchDateTime(timestamp) }))
+        .filter(({ punch }) => punch && punch.date === date && punch.secondsOfDay < 6 * 3600)
+        .map(({ timestamp }) => timestamp);
+      if (!early.length) continue;
+      previous.timestamps.push(...early);
+      group.timestamps = group.timestamps.filter((timestamp) => !early.includes(timestamp));
+      if (!group.timestamps.length) dates.delete(date);
+    }
+  }
+  const mergedAttendance = Object.fromEntries(Object.entries(attendance).map(([date, day]) => [date, { ...day }]));
   for (const [key, { date, memberId, timestamps }] of groups) {
     const manualStatus = attendance[date]?.[memberId];
     const manualTiming = timingByDay.has(key);

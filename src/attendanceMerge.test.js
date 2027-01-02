@@ -24,6 +24,29 @@ test('Saturday and Sunday fingerprint days are visible and merge into attendance
   assert.equal(result.offTimes.find((item) => item.date === '2027-01-10').needsReview, true);
 });
 
+test('early next-day punch closes the prior shift, then a later punch starts the new day', () => {
+  const logs = [
+    { k50UserId: '1', date: '2027-01-04', time: '09:00:00' },
+    { k50UserId: '1', date: '2027-01-05', time: '01:00:00' },
+    { k50UserId: '1', date: '2027-01-05', time: '11:00:00' },
+    { k50UserId: '1', date: '2027-01-06', time: '01:00:00' },
+  ];
+  const result = mergeAttendance({ logs, mappings: [{ k50UserId: '1', memberId: 'a' }], isDayClosed: () => true });
+  const firstShift = result.offTimes.find((record) => record.date === '2027-01-04');
+  const secondShift = result.offTimes.find((record) => record.date === '2027-01-05');
+  assert.equal(result.attendance['2027-01-04'].a.status, 'present');
+  assert.equal(result.attendance['2027-01-05'].a.status, 'present');
+  assert.equal(result.attendance['2027-01-06'], undefined);
+  assert.equal(firstShift.arrivalTime, '09:00');
+  assert.equal(firstShift.departureTime, '01:00');
+  assert.equal(firstShift.departureNextDay, true);
+  assert.equal(firstShift.needsReview, false);
+  assert.equal(secondShift.arrivalTime, '11:00');
+  assert.equal(secondShift.departureTime, '01:00');
+  assert.equal(secondShift.departureNextDay, true);
+  assert.equal(secondShift.needsReview, false);
+});
+
 test('first punch marks present without inventing a departure', () => {
   const result = pairPunches([at('09:00')], false);
   assert.equal(result.status, 'present');
